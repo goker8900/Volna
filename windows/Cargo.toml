@@ -1,0 +1,10 @@
+[package]
+name="volna-portable"
+version="0.1.0"
+edition="2021"
+[dependencies]
+zip={version="2.4",default-features=false,features=["deflate"]}
+
+[[bin]]
+name="volna-portable"
+path="main.rs"
