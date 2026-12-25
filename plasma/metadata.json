@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "org.local.plasma.mediapanelplus",
+    "Name": "Медиа-остров +",
+    "Description": "Текущий трек и управление воспроизведением",
+    "Icon": "multimedia-player",
+    "Category": "Multimedia",
+    "Version": "1.2"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}
