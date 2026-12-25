@@ -1,3 +1,4 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod audio;
 use serde_json::{json, Value as V};
 use std::{
@@ -12,7 +13,7 @@ fn call(url: &str, method: &str, auth: &str) -> R {
     if auth.contains(['"', '\u{5c}', '\r', '\n']) {
         return Err("Проверь токен".into());
     }
-    let mut c = Command::new("curl");
+    let mut c = crate::command("curl");
     c.args([
         "-q",
         "-sS",
@@ -83,7 +84,7 @@ impl Player {
                     t[0].as_str().unwrap_or("")
                 );
 
-                let o = Command::new("node")
+                let o = crate::command("node")
                     .arg("search.cjs")
                     .arg(q.trim())
                     .output()
@@ -237,5 +238,24 @@ fn latin(v: &V) -> String {
 }
 mod ui;
 fn main() {
+    #[cfg(windows)]
+    std::env::set_current_dir(std::env::current_exe().unwrap().parent().unwrap()).unwrap();
     ui::launch()
+}
+
+const PYTHON: &str = if cfg!(windows) {
+    ".venv/Scripts/python.exe"
+} else {
+    ".venv/bin/python"
+};
+fn command(program: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new(program);
+        cmd.creation_flags(0x08000000).env("PYTHONUTF8", "1");
+        cmd
+    }
+    #[cfg(not(windows))]
+    Command::new(program)
 }

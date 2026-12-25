@@ -19,6 +19,7 @@ mod deck;
 mod extras;
 #[path = "fade.rs"]
 mod fade;
+#[cfg(not(windows))]
 #[path = "mpris.rs"]
 mod mpris;
 #[path = "queue.rs"]
@@ -247,7 +248,7 @@ fn vote_action(old: i64, choice: i64) -> (&'static str, i64) {
     }
 }
 fn feedback(token: &str, track: &str, action: &str) -> R {
-    let mut p = Command::new(".venv/bin/python")
+    let mut p = crate::command(crate::PYTHON)
         .arg("reactions.py")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -703,7 +704,7 @@ impl App {
             if art.starts_with("https://avatars.yandex.net/") {
                 let (tx, url) = (self.tx.clone(), self.art.clone());
                 thread::spawn(move || {
-                    if let Ok(o) = Command::new("curl")
+                    if let Ok(o) = crate::command("curl")
                         .args([
                             "-q",
                             "-fsS",
@@ -1031,7 +1032,7 @@ impl App {
                 let tx = self.tx.clone();
                 thread::spawn(move || {
                     let ok = (|| -> Option<String> {
-                        let mut c = Command::new(".venv/bin/python")
+                        let mut c = crate::command(crate::PYTHON)
                             .arg("login.py")
                             .stdout(Stdio::piped())
                             .stderr(Stdio::null())
@@ -1157,7 +1158,7 @@ pub fn launch() {
         code.add_css_class("logo");
         code.connect_clicked(|b| {
             b.clipboard().set_text(&b.label().unwrap());
-            let _ = Command::new("xdg-open").arg("https://ya.ru/device").spawn();
+            let _ = gtk::gio::AppInfo::launch_default_for_uri("https://ya.ru/device", None::<&gtk::gio::AppLaunchContext>);
         });
         root.append(&code);
         let body=gtk::Box::new(H,22);body.set_homogeneous(true);body.set_vexpand(true);root.append(&body);
@@ -1371,10 +1372,12 @@ pub fn launch() {
         state.fade_tick();
         w.set_focus_visible(false);
         state.toggle.grab_focus();
-        let media = mpris::Media::new(tx, &w)
+        #[cfg(not(windows))]
+let media = mpris::Media::new(tx, &w)
             .map_err(|e| eprintln!("MPRIS: {e}"))
             .ok();
-        if let Some(m) = &media {
+        #[cfg(not(windows))]
+if let Some(m) = &media {
             m.update(&state)
         }
         let mut sync = Instant::now();
@@ -1387,7 +1390,8 @@ pub fn launch() {
             while let Ok(ev) = rx.try_recv() {
                 state.event(ev)
             }
-            if let Some(m) = &media {
+            #[cfg(not(windows))]
+if let Some(m) = &media {
                 m.update(&state)
             }
             if sync.elapsed().as_secs() >= 600 {
@@ -1416,7 +1420,7 @@ fn resolve(t: &V, token: &str, catalog: bool, metadata_only: bool) -> R {
     if token.is_empty() {
         return Err("Войди в Яндекс".into());
     }
-    let mut proc = Command::new(".venv/bin/python")
+    let mut proc = crate::command(crate::PYTHON)
         .arg("stream.py")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

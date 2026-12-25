@@ -8,7 +8,8 @@ fn valid(id: &str) -> bool {
             .is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit()))
 }
 pub(super) fn registry() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap()).join(".config/VolnaLocal/accounts.json")
+    PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap())
+        .join(".config/VolnaLocal/accounts.json")
 }
 pub(super) fn accounts() -> V {
     fs::read(registry())
@@ -44,9 +45,19 @@ pub(super) fn lookup(id: &str) -> String {
     if !valid(id) {
         return String::new();
     }
-    Command::new("secret-tool")
+    #[cfg(windows)]
+    let result = crate::command(crate::PYTHON)
+        .args([
+            "-c",
+            "import profiles,sys; print(profiles.secret(sys.argv[1]))",
+            id,
+        ])
+        .output();
+    #[cfg(not(windows))]
+    let result = crate::command("secret-tool")
         .args(["lookup", "application", "volna-local", "account", id])
-        .output()
+        .output();
+    result
         .ok()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
         .unwrap_or_default()
@@ -124,12 +135,13 @@ impl App {
         }
         list["active"] = json!(id);
         let tmp = registry().with_extension("new");
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
-        if fs::write(&tmp, list.to_string())
-            .and_then(|_| fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)))
-            .and_then(|_| fs::rename(tmp, registry()))
-            .is_err()
-        {
+        let saved = fs::write(&tmp, list.to_string());
+        #[cfg(unix)]
+        let saved =
+            saved.and_then(|_| fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)));
+        if saved.and_then(|_| fs::rename(tmp, registry())).is_err() {
             self.status.set_text("Не удалось сохранить выбор аккаунта");
             return;
         }
@@ -179,7 +191,7 @@ impl App {
             return;
         }
         self.mic.set_label("Запуск микрофона…");
-        let Ok(mut child) = Command::new(".venv/bin/python")
+        let Ok(mut child) = crate::command(crate::PYTHON)
             .arg("voice.py")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

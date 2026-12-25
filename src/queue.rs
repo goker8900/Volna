@@ -233,7 +233,7 @@ impl App {
             }
             let (tx, url) = (self.tx.clone(), url.clone());
             thread::spawn(move || {
-                let image = Command::new("curl")
+                let image = crate::command("curl")
                     .args([
                         "-q",
                         "-fsS",
