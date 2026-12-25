@@ -1,0 +1,17 @@
+/target/
+/volna
+/.venv/
+/node_modules/
+/vosk-model-*/
+/island/
+/preview.png
+__pycache__/
+*.pyc
+*.log
+.env*
+*.key
+*.pem
+accounts.json
+native.json
+ya-*.json
+*.token
