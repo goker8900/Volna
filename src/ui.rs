@@ -1080,6 +1080,12 @@ pub fn launch() {
         .application_id("local.volna.Player")
         .build();
     app.connect_activate(|app| {
+        #[cfg(windows)]
+        unsafe {
+            // GTK sets the user locale. libmpv requires LC_NUMERIC=C (UCRT category 4).
+            extern "C" { fn setlocale(category: i32, locale: *const i8) -> *mut i8; }
+            setlocale(4, c"C".as_ptr());
+        }
         if let Some(w) = app.active_window() {
             w.present();
             return;
