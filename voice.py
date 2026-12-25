@@ -26,6 +26,24 @@ def parse(result):
 
 def listen():
     rec=new_model()
+    if os.name == 'nt':
+        import threading, sounddevice
+        stop = threading.Event()
+        def watch():
+            sys.stdin.buffer.read(1)
+            stop.set()
+        threading.Thread(target=watch, daemon=True).start()
+        with sounddevice.RawInputStream(samplerate=16000, channels=1, dtype='int16') as mic:
+            last = 0
+            print('ready', flush=True)
+            while not stop.is_set():
+                chunk, _ = mic.read(1600)
+                if rec.AcceptWaveform(bytes(chunk)):
+                    action = parse(json.loads(rec.Result()))
+                    if action and time.monotonic() - last > 1.3:
+                        print(action, flush=True)
+                        last = time.monotonic()
+        return
     if select.select([0],[],[],0)[0]:return
     device=subprocess.check_output(['pactl','get-default-source'],text=True).strip()
     if not device or device.endswith('.monitor'):raise RuntimeError('No microphone')

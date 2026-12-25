@@ -1,7 +1,7 @@
 from yandex_music import Client
 import subprocess as sp,time
 client=Client()
-code=client.request_device_code(device_name='Volna Linux')
+code=client.request_device_code(device_name='Volna')
 print(code.user_code,flush=True)
 end=time.monotonic()+code.expires_in
 while time.monotonic()<end:

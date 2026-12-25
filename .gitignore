@@ -15,3 +15,6 @@ accounts.json
 native.json
 ya-*.json
 *.token
+
+/Volna.exe
+/voice-model.zip

@@ -1,7 +1,7 @@
 const {chromium}=require('playwright-core'),fs=require('fs')
 async function search(){
  const root=process.env.HOME+'/.cache/ms-playwright/'
- const exe=fs.readdirSync(root).filter(x=>x.startsWith('chromium_headless_shell-')).sort().reverse().map(x=>root+x+'/chrome-headless-shell-linux64/chrome-headless-shell').find(x=>fs.existsSync(x))
+ const exe=process.platform==='win32'?undefined:fs.readdirSync(root).filter(x=>x.startsWith('chromium_headless_shell-')).sort().reverse().map(x=>root+x+'/chrome-headless-shell-linux64/chrome-headless-shell').find(x=>fs.existsSync(x))
  const b=await chromium.launch({executablePath:exe})
  try{
  const p=await b.newPage()
