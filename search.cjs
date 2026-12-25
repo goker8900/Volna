@@ -2,7 +2,7 @@ const {chromium}=require('playwright-core'),fs=require('fs')
 async function search(){
  const root=process.env.HOME+'/.cache/ms-playwright/'
  const exe=process.platform==='win32'?undefined:fs.readdirSync(root).filter(x=>x.startsWith('chromium_headless_shell-')).sort().reverse().map(x=>root+x+'/chrome-headless-shell-linux64/chrome-headless-shell').find(x=>fs.existsSync(x))
- const b=await chromium.launch({executablePath:exe})
+ const b=process.platform==='win32'&&fs.existsSync('loaders.cache')?await chromium.launch({channel:'msedge'}).catch(()=>chromium.launch({channel:'chrome'})):await chromium.launch({executablePath:exe})
  try{
  const p=await b.newPage()
  await p.route('**/*',r=>['image','media','font'].includes(r.request().resourceType())?r.abort():r.continue())

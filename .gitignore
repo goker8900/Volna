@@ -18,3 +18,7 @@ ya-*.json
 
 /Volna.exe
 /voice-model.zip
+/windows/app/
+/windows/target/
+/windows/payload.zip
+/windows/Volna.exe
