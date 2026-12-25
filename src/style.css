@@ -1,0 +1,78 @@
+window, headerbar, popover contents { background: #101016; color:#f7f6ff; }
+.root { padding:18px 24px; font-size:14px; }
+.logo {font-weight:900;letter-spacing:2px;font-size:21px;}
+button, entry {background:#232330;color:#eeedf9;border:0;box-shadow:none;text-shadow:none;border-radius:13px;padding:8px 15px;min-height:22px;font-weight:600;}
+entry {background:#1b1b25;font-weight:400;}
+button:hover,entry:focus-within {background:#343449;}
+button.wave {background:linear-gradient(110deg,#b6a4ff,#8cbaff);color:#17152d;}
+button.wave:hover {background:#d0c3ff;}
+.deck {background:linear-gradient(150deg,#302948,#191928 64%,#202039);border-radius:26px;}
+.badge {font-size:12px;letter-spacing:2px;color:#a6f6e2;font-weight:800;margin-top:22px;}
+.meta {margin:0 22px;}
+.title {font-size:28px;font-weight:800;}
+.artist {font-size:16px;color:#ccc8e2;}
+.timebar {margin:18px 30px 0;}
+.time,.duration,.index,.muted {font-size:12px;color:#aaa9c3;}
+progressbar trough,scale trough {background:#424157;border-radius:6px;min-height:5px;border:none;}
+progressbar progress,scale highlight {background:#a6f6e2;border-radius:6px;min-height:5px;border:none;}
+.controls {margin:15px 0 24px;}
+.controls button {background:transparent;min-width:44px;min-height:44px;padding:0;border-radius:32px;}
+.controls button:hover {background:alpha(white,0.12);}
+.controls .play {background:#bcffee;color:#151629;font-size:22px;min-height:62px;min-width:62px;}
+.controls .play:hover {background:white;}
+.controls .reaction {font-size:26px;}
+.controls .negative {font-size:22px;color:#c3bdd5;}
+.controls .rated {color:#ff88a8;}
+.heading {font-size:24px;font-weight:800;}
+.count {background:#2c293f;border-radius:12px;padding:3px 10px;color:#c7baff;font-weight:700;}
+listview, listview row, viewport, scrolledwindow {background:transparent;color:#f5f4ff;border:0;}
+listview row {box-shadow:none;padding:8px 12px;border-radius:13px;margin:1px 0;}
+listview row:hover {background:#1c1c28;}
+.song.current {background:#2b2944;}
+.mini {background:#303044;border-radius:8px;}
+.name {font-size:15px;font-weight:700;color:#f6f5ff;}
+.sub {font-size:13px;color:#b1afc5;}
+.song.current .name,.song.current .index {color:#a6f6e2;}
+box.bottom {padding-top:14px;border-top:1px solid #2a2937;}
+.water:checked,.mic:checked {background:#a6f6e2;color:#151629;}
+listview row:selected:not(.current) {background:#232330;}
+progressbar progress, scale highlight {min-width:0;margin:0;}
+.mini {color:#ada4d5;}
+scrolledwindow > undershoot, scrolledwindow > overshoot {background:none;}
+menubutton > button > box > arrow {
+  -gtk-icon-source: -gtk-icontheme("pan-down-symbolic");
+  min-width:14px;
+  min-height:14px;
+  margin:0 0 0 7px;
+  color:#c8c7dc;
+  opacity:1;
+}
+menubutton > button > box > label {margin:0;}
+.controls button.play {padding:0; border:0; min-width:62px; min-height:62px;}
+window .root button,window .root entry {background:linear-gradient(165deg,rgba(255,255,255,.16),rgba(255,255,255,.05));box-shadow:inset 0 0 0 1px rgba(255,255,255,.13);border-radius:22px;}
+window .controls button {background:none;box-shadow:none;}
+window .controls button.play {background:#d2fff5;color:#161828;}
+window .root button.wave {background:linear-gradient(120deg,#cbbafc,#99d8fa);color:#17152d;}
+window .root .deck {background:rgba(25,20,45,.28);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18);}
+window .root .queue {padding:14px;background:rgba(13,14,32,.48);border-radius:26px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.16);}
+window .root .song.current {background:rgba(211,199,255,.16);}
+window .root .muted, window .root .sub,window .root .duration,window .root .time {color:#dcdbed;}
+window .root .count {background:rgba(255,255,255,.12);color:white;}
+window .root box.bottom {border:0;padding:0;}
+window.volna {background:rgba(9,10,21,.78);backdrop-filter:blur(24px);}
+window.volna .root {background:transparent;}
+window.volna .root .controls button {background:none;box-shadow:none;}
+window.volna .root .controls button:hover {background:rgba(255,255,255,.10);}
+window.volna .root .controls button.play {background:linear-gradient(150deg,#fff,#a9f6ec);border-radius:50%;box-shadow:0 3px 12px rgba(0,0,0,.2);}
+window.volna .root .controls button.play:hover {background:white;}
+window.volna .root .controls {background:rgba(12,10,26,.38);padding:4px 14px;border-radius:42px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.17);margin:12px 0 18px;}
+window.volna .root .deck {background:linear-gradient(145deg,rgba(255,255,255,.074),rgba(8,9,24,.23));}
+window.volna .root box.bottom {background:rgba(255,255,255,.06);padding:6px;border-radius:30px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);}
+window.volna .root button:hover {background:rgba(255,255,255,.21);}
+window.volna .root button.wave:hover {background:#d2caff;}
+window.volna .root button:checked {background:#adf2e8;color:#16152e;}
+window.volna .root menubutton button:checked {background:#504863;color:white;}
+window.volna .root .queue {padding:14px 14px 8px;}
+window.volna .root .meta {margin-top:5px;}
+
+listview row {padding:0;margin:0;} .song {padding:8px 12px;margin:1px 0;border-radius:13px;}
