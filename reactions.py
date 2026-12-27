@@ -4,6 +4,10 @@ import json,sys
 from yandex_music import Client
 
 def feedback(client,track,action):
+    if action=='tune':
+        m,d=map(int,track.split(','))
+        if not client.rotor_station_settings2('user:onyourwave',('all','active','calm','fun','sad')[m],('default','favorite','discover','popular')[d],language='any',timeout=12):raise RuntimeError()
+        return True
     if action=='read':
         out={}
         for vote,method in ((1,client.users_likes_tracks),(-1,client.users_dislikes_tracks)):
