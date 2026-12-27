@@ -76,3 +76,18 @@ window.volna .root .queue {padding:14px 14px 8px;}
 window.volna .root .meta {margin-top:5px;}
 
 listview row {padding:0;margin:0;} .song {padding:8px 12px;margin:1px 0;border-radius:13px;}
+window.volna .root .queue {background:linear-gradient(165deg,rgba(26,26,52,.52),rgba(8,10,26,.36));box-shadow:none;padding:17px;}
+window.volna .root .deck {box-shadow:none;background:linear-gradient(155deg,rgba(255,255,255,.085),rgba(10,9,26,.16));}
+window.volna .root box.bottom {box-shadow:none;background:transparent;padding:0;}
+window.volna .root .tabs button {padding:5px 16px;min-height:20px;font-size:13px;border-radius:12px;background:transparent;box-shadow:none;color:#bcb9d6;}
+window.volna .root .tabs button:checked {background:rgba(207,200,255,.13);color:white;}
+window.volna .root .tabs button:hover {color:#b4ffed;}
+window.volna .root menubutton.wave button {background:#bad3ff;color:#17152d;}
+window.volna .root button {transition:background-color 160ms ease,color 160ms ease,transform 160ms ease;}
+window.volna .root .controls button:hover {transform:scale(1.055);}
+window.volna .root .controls button:active {transform:scale(.94);}
+.verse {font-size:16px;color:#c0bbda;}
+.lyric {font-size:23px;font-weight:800;color:#acffec;}
+popover contents {padding:16px;border-radius:20px;}
+.smallbrand {font-size:13px;font-weight:800;letter-spacing:2px;color:#c8baff;}
+window.volna .root .song.current {background:linear-gradient(95deg,rgba(161,250,231,.16),rgba(176,143,245,.13));box-shadow:inset 3px 0 #9bf4db;}

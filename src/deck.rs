@@ -64,6 +64,7 @@ fn round(c: &Context, x: f64, y: f64, w: f64, r: f64) {
 }
 pub(super) struct Deck {
     pub area: gtk::DrawingArea,
+    pub level: Rc<Cell<f64>>,
     pub background: gtk::DrawingArea,
     image: Rc<RefCell<Option<Pixbuf>>>,
     color: Rc<Cell<Rgb>>,
@@ -79,6 +80,8 @@ impl Deck {
         let playing = Rc::new(Cell::new(false));
         let (img, palette, play) = (image.clone(), color.clone(), playing.clone());
         let logo = Pixbuf::from_file_at_scale("local.volna.Player.svg", 220, 220, true).ok();
+        let level = Rc::new(Cell::new(0.0f64));
+        let amp = level.clone();
         let phase = Cell::new(0.0f64);
         area.set_draw_func(move |_, c, width, height| {
             let (w, h) = (width as f64, height as f64);
@@ -96,14 +99,16 @@ impl Deck {
             }
             let _ = c.mask(&fade);
             let t = phase.get();
+            let energy = if play.get() { amp.get() } else { 0. };
             if play.get() {
                 phase.set(t + 0.032)
             }
             // Layer broad translucent ribbons behind the record.
             for i in 0..3 {
                 let k = i as f64;
-                let start = h * (0.32 + 0.12 * k + 0.09 * (t + k).sin());
-                let end = h * (0.54 + 0.09 * k + 0.13 * (t * 0.82 + k * 1.6).cos());
+                let start = h * (0.32 + 0.12 * k + (0.07 + energy * 0.16) * (t + k).sin());
+                let end =
+                    h * (0.54 + 0.09 * k + (0.11 + energy * 0.14) * (t * 0.82 + k * 1.6).cos());
                 let ribbon = LinearGradient::new(0., start, w, end);
                 ribbon.add_color_stop_rgba(0., 0.37 + 0.25 * k, 0.84 - 0.18 * k, 1., 0.32);
                 ribbon.add_color_stop_rgba(0.5, r, g, b, 0.12);
@@ -117,7 +122,7 @@ impl Deck {
                     w + 2.,
                     end,
                 );
-                c.line_to(w + 2., end + h * 0.085);
+                c.line_to(w + 2., end + h * (0.055 + energy * 0.12));
                 c.curve_to(
                     w * 0.73,
                     end + h * 0.55,
@@ -229,6 +234,7 @@ impl Deck {
             }
         });
         Self {
+            level,
             background,
             area,
             image,

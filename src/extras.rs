@@ -156,6 +156,8 @@ impl App {
         self.votes = V::Null;
         self.busy = false;
         self.track.clear();
+        self.lyrics();
+        self.studio_menu();
         self.last.clear();
         self.live = json!([]);
         self.idx = None;

@@ -24,8 +24,19 @@ mod fade;
 mod mpris;
 #[path = "queue.rs"]
 mod queue;
+#[path = "studio.rs"]
+mod studio;
 type Tx = Sender<Event>;
 enum Event {
+    OptionSet(&'static str, bool),
+    Import,
+    Imported(String, bool),
+    Replay(V),
+    Tune(u32, u32),
+    Tuned(String, u32, u32, bool),
+    Duck(u64, bool),
+    Updates,
+    Notice(String),
     Thumb(String, Option<(glib::Bytes, bool, i32)>),
     Water(bool),
     IslandVote(String, i64),
@@ -266,6 +277,7 @@ fn feedback(token: &str, track: &str, action: &str) -> R {
         .map_err(|_| "Яндекс не подтвердил реакцию. Нажми ещё раз для обновления.".into())
 }
 struct App {
+    studio: studio::Studio,
     votes: V,
     vote_job: u64,
     busy: bool,
@@ -332,10 +344,9 @@ impl App {
     fn buttons(&self) {
         let enabled = !self.track.is_empty() && !self.busy && !self.token.is_empty();
         let rating = self.votes[&self.track].as_i64().unwrap_or(0);
-        for (button, value, off, on) in [(&self.like, 1, "♡", "♥"), (&self.dislike, -1, "⊘", "⊘")]
-        {
+        for (button, value) in [(&self.like, 1), (&self.dislike, -1)] {
             button.set_sensitive(enabled);
-            button.set_label(if rating == value { on } else { off });
+            studio::reaction(button, value == 1, rating == value);
             if rating == value {
                 button.add_css_class("rated")
             } else {
@@ -384,6 +395,7 @@ impl App {
         let mode = if self.preview { "wave" } else { mode };
         let mode = if silent { "sync" } else { mode };
         if !silent {
+            self.studio.pages.set_visible_child_name("list");
             if mode != "wave" {
                 self.likes_view = None;
             }
@@ -576,6 +588,7 @@ impl App {
         p["origin"] = json!(match self.mode {
             "wave" => "МОЯ ВОЛНА",
             "catalog" => "ПОИСК SPOTIFY",
+            "recent" => "ИСТОРИЯ",
             "sync" if strv(&self.cfg["source"]).is_empty() => "МНЕ НРАВИТСЯ",
             _ => "ПЛЕЙЛИСТ",
         });
@@ -588,8 +601,10 @@ impl App {
         p["keys"] = json!(ids);
     }
     fn tick(&mut self) {
+        self.studio_tick();
         self.thumbnails();
-        self.cover.play(self.active && !self.paused);
+        self.cover
+            .play(self.active && !self.paused && self.cfg["motion"] != false);
         if let Some(end) = self.deadline {
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -659,6 +674,7 @@ impl App {
                     self.buttons();
                     self.live = p["keys"].clone();
                     remember(&mut self.cfg["history"], &self.live);
+                    self.played(&p);
                     self.save();
                     self.artwork(&p);
                     self.prepare();
@@ -737,14 +753,102 @@ impl App {
             self.sleeping = false
         }
         match e {
+            Import => self.import(),
+            Imported(id, ok) => {
+                if ok && id == self.track {
+                    self.lyrics();
+                }
+                self.status.set_text(if ok {
+                    "Текст сохранён"
+                } else {
+                    "Не удалось прочитать LRC"
+                });
+            }
+            OptionSet(k, on) => {
+                self.cfg[k] = json!(on);
+                self.save();
+                if k == "discord" {
+                    self.watch_discord();
+                }
+                if k == "updates" && on {
+                    self.event(Updates);
+                }
+            }
+            Replay(t) => {
+                self.generation += 1;
+                self.likes_view = None;
+                self.mode = "recent";
+                self.studio.pages.set_visible_child_name("list");
+                self.rows = vec![t];
+                self.idx = None;
+                self.draw();
+                self.play(0, true);
+            }
+            Tune(m, d) => {
+                if self.token.is_empty() {
+                    self.status.set_text("Войди в Яндекс");
+                    return;
+                }
+                let (tx, id, token) = (self.tx.clone(), self.profile.clone(), self.token.clone());
+                self.status.set_text("Настраиваю волну…");
+                thread::spawn(move || {
+                    let ok = feedback(&token, &format!("{m},{d}"), "tune").is_ok();
+                    let _ = tx.send(Tuned(id, m, d, ok));
+                });
+            }
+            Tuned(id, m, d, ok) => {
+                if id == self.profile {
+                    if ok {
+                        self.cfg["mood"] = json!(m);
+                        self.cfg["pick"] = json!(d);
+                        self.save();
+                        self.status
+                            .set_text("Настройки применятся к следующим подборкам");
+                    } else {
+                        self.status.set_text("Яндекс не подтвердил настройки");
+                    }
+                }
+            }
+            Duck(rev, on) => {
+                if rev == self.studio.revision && self.studio.duck != on {
+                    self.studio.duck = on;
+                    if !self.water.is_active() {
+                        self.audio.underwater(on);
+                        self.fade.other.underwater(on);
+                    }
+                    if on {
+                        self.status.set_text("Discord · приглушено");
+                    } else {
+                        self.status.set_text("Discord · громкость восстановлена");
+                    }
+                }
+            }
+            Updates => {
+                let tx = self.tx.clone();
+                self.status.set_text("Проверяю обновления…");
+                thread::spawn(move || {
+                    let msg = crate::command(crate::PYTHON)
+                        .arg("updates.py")
+                        .arg(env!("CARGO_PKG_VERSION"))
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                        .unwrap_or("Не удалось проверить обновления".into());
+                    let _ = tx.send(Notice(msg));
+                });
+            }
+            Notice(s) => self.status.set_text(&s),
             Select(id) => self.switch(id),
             SwitchWater => self.water.set_active(!self.water.is_active()),
             SwitchVoice => self.mic.set_active(!self.mic.is_active()),
             VoiceOn(on) => self.listen(on),
             Heard(seq, line) if seq == self.voice.serial => self.heard(&line),
             Water(on) => {
-                if self.audio.underwater(on) {
-                    self.fade.other.underwater(on);
+                if self.studio.duck || self.audio.underwater(on) {
+                    if !self.studio.duck {
+                        self.fade.other.underwater(on);
+                    }
                     self.cfg["water"] = json!(on);
                     self.save();
                     self.status.set_text(if on {
@@ -823,12 +927,19 @@ impl App {
                 self.cfg["volume"] = json!(n);
                 self.save();
             }
+            BrowseLikes
+                if (self.likes_view.is_some() || self.mode == "sync" && !self.rows.is_empty())
+                    && self.heading.text() == "Мне нравится" =>
+            {
+                self.studio.pages.set_visible_child_name("list")
+            }
             BrowseLikes if self.mode == "wave" && !self.token.is_empty() => {
                 self.browse_id += 1;
+                self.studio.pages.set_visible_child_name("list");
                 self.likes_view = Some(Vec::new());
 
                 self.render_list();
-                self.heading.set_text("Загружаю любимое…");
+                self.heading.set_text("Загружаю треки…");
                 let (tx, token, id) = (self.tx.clone(), self.token.clone(), self.browse_id);
                 thread::spawn(move || {
                     let result = run(json!({"arg":"sync","token":token,"src":""}));
@@ -843,13 +954,23 @@ impl App {
                         self.render_list();
                     }
                     Err(message) => self.heading.set_text(&message),
-                    _ => self.heading.set_text("Не удалось загрузить любимое"),
+                    _ => self.heading.set_text("Не удалось загрузить «Мне нравится»"),
                 }
             }
             ShowWave if self.likes_view.is_some() => {
+                self.studio.pages.set_visible_child_name("list");
                 self.likes_view = None;
                 self.draw();
                 if let Some(i) = self.idx {
+                    self.focus_song(i);
+                }
+            }
+            ShowWave if self.mode == "wave" && !self.rows.is_empty() => {
+                self.studio.pages.set_visible_child_name("list");
+                if self.idx.is_none() {
+                    self.preview = false;
+                    self.play(0, true);
+                } else if let Some(i) = self.idx {
                     self.focus_song(i);
                 }
             }
@@ -895,6 +1016,7 @@ impl App {
                     self.cfg["source"] = json!("");
                     self.save();
                     self.rows = self.likes_view.take().unwrap();
+                    self.render_list();
                     self.idx = None;
                     // The visible model already contains exactly these tracks.
                 }
@@ -1230,7 +1352,7 @@ pub fn launch() {
         });
         wave.add_css_class("wave");
         wave.set_hexpand(true);tools.append(&wave);
-        let favorites=btn("♡   Любимое",&tx,||BrowseLikes);tools.append(&favorites);
+        let favorites=btn("♡  Мне нравится",&tx,||BrowseLikes);tools.append(&favorites);
         let links=gtk::MenuButton::new();links.set_label("Плейлист");tools.append(&links);
         let linkpop=gtk::Popover::new();let boxlink=gtk::Box::new(D,10);boxlink.set_width_request(330);
         boxlink.append(&label("Плейлист Яндекс Музыки","heading"));linkpop.set_child(Some(&boxlink));links.set_popover(Some(&linkpop));
@@ -1289,7 +1411,17 @@ pub fn launch() {
         });
         w.add_controller(keys);
         toggle.set_tooltip_text(Some("Пробел — пауза · Ctrl + ← / → — сменить трек"));
-        let mut state = App {
+        let studio=studio::Studio::new(&wave,&favorites,&links,&right,&scroll,&top,&tx);
+ let mini=gtk::ToggleButton::new();mini.set_icon_name("view-restore-symbolic");mini.set_tooltip_text(Some("Мини-плеер • повторное нажатие вернёт очередь"));top.append(&mini);
+ let compact_title=label("VOLNA   /   MINI","smallbrand");compact_title.set_hexpand(true);compact_title.set_visible(false);top.insert_child_after(&compact_title,Some(&mark));
+ let restore_size=std::cell::Cell::new((1060,754,false));
+ let win=w.downgrade();let row=top.downgrade();let small=mini.downgrade();
+ let widgets=[right.clone().upcast::<gtk::Widget>(),bottom.clone().upcast(),badge.clone().upcast(),cover.area.clone().upcast()];
+ mini.connect_toggled(move|b|{let compact=b.is_active();for widget in &widgets{widget.set_visible(!compact);}
+ if let Some(row)=row.upgrade(){let mut ch=row.first_child();while let Some(v)=ch{ch=v.next_sibling();if v!=small.upgrade().unwrap().upcast::<gtk::Widget>(){v.set_visible(!compact);}}}
+ compact_title.set_visible(compact);mark.set_visible(true);b.set_icon_name(if compact{"view-fullscreen-symbolic"}else{"view-restore-symbolic"});
+ if let Some(win)=win.upgrade(){if compact{restore_size.set((win.width(),win.height(),win.is_maximized()));win.unmaximize();win.set_default_size(420,265);}else{let (width,height,max)=restore_size.get();win.set_default_size(width,height);if max{win.maximize();}} studio::pin(&win,compact);}});
+ let mut state = App { studio,
             votes: V::Null,
             busy: false,
             vote_job: 0,
@@ -1344,7 +1476,9 @@ pub fn launch() {
             code,
         };
         state.menu();
-        state.mic.set_active(fs::read_to_string(extras::registry().with_file_name("voice.enabled")).unwrap_or_default()!="0");
+        state.buttons();state.studio_menu();state.lyrics();
+ if state.cfg["updates"]==true{state.event(Updates);}
+ state.mic.set_active(fs::read_to_string(extras::registry().with_file_name("voice.enabled")).unwrap_or_default()=="1");
         state.buttons();
         if state.cfg["water"] == true {
             state.audio.underwater(true);

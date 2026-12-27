@@ -84,13 +84,33 @@ impl Player {
                     t[0].as_str().unwrap_or("")
                 );
 
-                let o = crate::command("node")
-                    .arg("search.cjs")
-                    .arg(q.trim())
-                    .output()
-                    .map_err(|e| e.to_string())?;
-                let rows: Vec<V> = serde_json::from_slice(&o.stdout)
-                    .map_err(|_| "Поиск Spotify временно недоступен")?;
+                type SearchCache = std::collections::VecDeque<(String, std::time::Instant, Vec<V>)>;
+                static CACHE: std::sync::Mutex<SearchCache> =
+                    std::sync::Mutex::new(SearchCache::new());
+                let key = q.trim().to_lowercase();
+                let cached = CACHE.lock().ok().and_then(|c| {
+                    c.iter()
+                        .find(|(k, at, _)| *k == key && at.elapsed().as_secs() < 600)
+                        .map(|r| r.2.clone())
+                });
+                let rows = if let Some(hit) = cached {
+                    hit
+                } else {
+                    let o = crate::command("node")
+                        .arg("search.cjs")
+                        .arg(q.trim())
+                        .output()
+                        .map_err(|e| e.to_string())?;
+                    let rows: Vec<V> = serde_json::from_slice(&o.stdout)
+                        .map_err(|_| "Поиск Spotify временно недоступен")?;
+                    if !rows.is_empty() {
+                        if let Ok(mut cache) = CACHE.lock() {
+                            cache.push_front((key, std::time::Instant::now(), rows.clone()));
+                            cache.truncate(20);
+                        }
+                    }
+                    rows
+                };
                 if arg == "catalog" {
                     return Ok(json!(rows));
                 }

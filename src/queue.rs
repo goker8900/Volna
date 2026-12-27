@@ -294,7 +294,24 @@ impl App {
     pub(super) fn render_list(&mut self) {
         let browsing = self.likes_view.is_some();
         let rows = self.likes_view.as_ref().unwrap_or(&self.rows);
+        let wave = !browsing && self.mode == "wave";
+        let likes = browsing || self.mode == "sync" && strv(&self.cfg["source"]).is_empty();
+        for (widget, on) in [
+            (self.studio.wave.upcast_ref::<gtk::Widget>(), wave),
+            (self.studio.likes.upcast_ref(), likes),
+            (
+                self.studio.playlist.upcast_ref(),
+                !likes && self.mode == "sync",
+            ),
+        ] {
+            if on {
+                widget.add_css_class("wave")
+            } else {
+                widget.remove_css_class("wave")
+            }
+        }
         self.heading.set_text(match self.mode {
+            "recent" => "Из истории",
             _ if browsing => "Мне нравится",
             "wave" => "Моя волна",
             "sync" if strv(&self.cfg["source"]).is_empty() => "Мне нравится",

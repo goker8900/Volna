@@ -86,7 +86,18 @@ impl App {
         self.cue();
     }
     pub(super) fn fade_tick(&mut self) {
-        let level = self.cfg["volume"].as_f64().unwrap_or(65.);
+        let sleep = if self.cfg["night"] != false {
+            self.deadline
+                .map(|d| {
+                    (d.saturating_duration_since(Instant::now()).as_secs_f64() / 60.)
+                        .min(1.)
+                        .cbrt()
+                })
+                .unwrap_or(1.)
+        } else {
+            1.
+        };
+        let level = self.cfg["volume"].as_f64().unwrap_or(65.) * sleep;
         if self.fade.started {
             return;
         }
@@ -129,6 +140,18 @@ impl App {
         let overlap = self.cfg["overlap"].as_f64().unwrap_or(3.).clamp(0., 8.);
         let duration = self.audio.number("duration");
         let left = duration - self.audio.number("time-pos");
+        let overlap = if self.cfg["smart"] != false && overlap > 0. {
+            let factor = if self.studio.quiet >= 5 {
+                1.5
+            } else if self.studio.meter > 0.72 {
+                0.7
+            } else {
+                1.
+            };
+            (overlap * factor).min(8.).min(duration / 4.)
+        } else {
+            overlap
+        };
         if !self.fade.requested
             && (!self.active
                 || self.paused

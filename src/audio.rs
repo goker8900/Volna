@@ -9,6 +9,8 @@ struct Event {
 }
 #[link(name = "mpv")]
 extern "C" {
+    fn mpv_get_property_string(h: Handle, key: *const c_char) -> *mut c_char;
+    fn mpv_free(p: *mut c_void);
     fn mpv_create() -> Handle;
     fn mpv_initialize(h: Handle) -> i32;
     fn mpv_terminate_destroy(h: Handle);
@@ -53,7 +55,9 @@ impl Audio {
                 mpv_set_option_string(h, c"ao".as_ptr(), c"null".as_ptr());
             }
             assert!(mpv_initialize(h) >= 0);
-            Self(h)
+            let audio = Self(h);
+            audio.cmd(&["af","add","@meter:lavfi=[astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level]"]);
+            audio
         }
     }
     pub fn cmd(&self, a: &[&str]) -> bool {
@@ -226,6 +230,23 @@ fn network_prefetch() {
     panic!("timeout");
 }
 impl Audio {
+    pub fn rms(&self) -> f64 {
+        unsafe {
+            let p = mpv_get_property_string(
+                self.0,
+                c"af-metadata/meter/lavfi.astats.Overall.RMS_level".as_ptr(),
+            );
+            if p.is_null() {
+                return 0.35;
+            }
+            let n = std::ffi::CStr::from_ptr(p)
+                .to_string_lossy()
+                .parse::<f64>()
+                .unwrap_or(-60.);
+            mpv_free(p.cast());
+            ((n + 48.) / 42.).clamp(0., 1.)
+        }
+    }
     pub fn underwater(&self, on: bool) -> bool {
         if on {
             self.cmd(&["af", "add", "@water:lavfi=[lowpass=f=1050:p=2,volume=-9dB]"])
@@ -249,4 +270,16 @@ fn filter_toggle() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     panic!("audio not started")
+}
+#[test]
+fn meter_reads_silence() {
+    let a = Audio::new(true);
+    assert!(a.cmd(&["loadfile", "av://lavfi:anullsrc=d=2", "replace"]));
+    for _ in 0..60 {
+        std::thread::sleep(std::time::Duration::from_millis(12));
+        if a.rms() < 0.08 {
+            return;
+        }
+    }
+    panic!("meter {}", a.rms())
 }
