@@ -151,7 +151,7 @@ impl App {
             move || Tune(mood.selected(), pick.selected()),
         ));
         for (key, name, default) in [
-            ("motion", "Живая обложка и волна", true),
+            ("motion", "Плавное свечение и вращение пластинки", true),
             ("smart", "Адаптивный кроссфейд", true),
             ("night", "Затухание за минуту до сна", true),
             ("discord", "Под водой при звуке Discord", false),

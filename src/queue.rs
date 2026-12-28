@@ -15,8 +15,8 @@ struct Track {
 impl Track {
     fn new(t: &V) -> Self {
         let raw = strv(&t[4]);
-        let url = if raw.starts_with("avatars.yandex.net/") {
-            format!("https://{}", raw.replace("%%", "100x100"))
+        let url = if let Some(url) = artwork_url(raw, "100x100") {
+            url
         } else if raw.starts_with("https://i.scdn.co/image/") {
             raw.into()
         } else {
@@ -285,6 +285,17 @@ impl App {
         }
         self.thumbs.order.push_back(url.clone());
         s.cache.insert(url, image);
+    }
+    pub(super) fn append_wave_rows(&mut self, start: usize) {
+        if self.likes_view.is_some() { return; }
+        if self.thumbs.store.n_items() as usize != start {
+            self.draw();
+            return;
+        }
+        let added = &self.rows[start..];
+        self.thumbs.shared.borrow_mut().tracks.extend(added.iter().map(Track::new));
+        self.thumbs.store.splice(start as u32, 0, &vec![""; added.len()]);
+        self.count.set_text(&self.rows.len().to_string());
     }
     pub(super) fn draw(&mut self) {
         if self.likes_view.is_none() {

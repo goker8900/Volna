@@ -226,7 +226,7 @@ impl Media {
                     "xesam:artist".into(),
                     vec![a.artist.text().to_string()].to_variant(),
                 );
-                if a.art.starts_with("https://avatars.yandex.net/") {
+                if !a.art.is_empty() {
                     meta.insert("mpris:artUrl".into(), a.art.to_variant());
                 }
             }

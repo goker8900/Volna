@@ -91,3 +91,24 @@ window.volna .root .controls button:active {transform:scale(.94);}
 popover contents {padding:16px;border-radius:20px;}
 .smallbrand {font-size:13px;font-weight:800;letter-spacing:2px;color:#c8baff;}
 window.volna .root .song.current {background:linear-gradient(95deg,rgba(161,250,231,.16),rgba(176,143,245,.13));box-shadow:inset 3px 0 #9bf4db;}
+scale slider {min-width:12px;min-height:12px;border:0;border-radius:20px;background:#fff;margin:-4px;}
+window.volna .nowplaying {background:#121212;color:white;padding:12px;}
+.nowplaying .sleeve {border-radius:11px;background:#242424;}
+.nowplaying .details {margin:13px 5px 4px;}
+.nowplaying .trackname {font-size:18px;font-weight:800;}
+.nowplaying .byline {font-size:14px;color:#b5b5b5;}
+.nowplaying .rail {margin:0 6px;}
+.nowplaying .time {color:#bcbcbc;font-size:11px;}
+.nowplaying scale {padding:10px 0;}
+.nowplaying scale trough {background:#505050;min-height:4px;}
+.nowplaying scale highlight {background:white;min-height:4px;}
+.nowplaying scale:hover highlight {background:#1ed760;}
+.nowplaying scale slider {opacity:0;}
+.nowplaying scale:hover slider {opacity:1;}
+window.volna .nowplaying button {background:transparent;box-shadow:none;padding:0;min-width:36px;min-height:36px;border-radius:30px;}
+window.volna .nowplaying button.back {background:rgba(10,10,10,.78);margin:10px;}
+window.volna .nowplaying button:hover {background:#353535;}
+window.volna .nowplaying .controls {margin:6px 0 2px;}
+window.volna .nowplaying .controls button.play {background:white;min-width:48px;min-height:48px;}
+window.volna .nowplaying .controls button.play:hover {background:#1ed760;}
+window.volna scrollbar slider {min-width:6px;min-height:6px;margin:0;border:0;}

@@ -63,12 +63,14 @@ fn round(c: &Context, x: f64, y: f64, w: f64, r: f64) {
     c.close_path()
 }
 pub(super) struct Deck {
+    pub picture: gtk::Picture,
     pub area: gtk::DrawingArea,
     pub level: Rc<Cell<f64>>,
     pub background: gtk::DrawingArea,
     image: Rc<RefCell<Option<Pixbuf>>>,
     color: Rc<Cell<Rgb>>,
-    playing: Rc<Cell<bool>>,
+    phase: Rc<Cell<f64>>,
+    animation: RefCell<Option<gtk::TickCallbackId>>,
 }
 impl Deck {
     pub fn new() -> Self {
@@ -77,63 +79,40 @@ impl Deck {
         area.set_vexpand(true);
         let image: Rc<RefCell<Option<Pixbuf>>> = Rc::default();
         let color = Rc::new(Cell::new(DEFAULT));
-        let playing = Rc::new(Cell::new(false));
-        let (img, palette, play) = (image.clone(), color.clone(), playing.clone());
+        let img = image.clone();
+        let palette = Rc::new(Cell::new(DEFAULT));
+        let current = palette.clone();
         let logo = Pixbuf::from_file_at_scale("local.volna.Player.svg", 220, 220, true).ok();
         let level = Rc::new(Cell::new(0.0f64));
         let amp = level.clone();
-        let phase = Cell::new(0.0f64);
+        let phase = Rc::new(Cell::new(0.0f64));
+        let elapsed = phase.clone();
         area.set_draw_func(move |_, c, width, height| {
             let (w, h) = (width as f64, height as f64);
             let size = (w * 0.65).min(h - 35.).min(520.).max(40.);
             let x = (w - size * 1.25) * 0.5;
             let y = (h - size) * 0.5;
             let (r, g, b) = palette.get();
-            let glow = RadialGradient::new(w * 0.45, h * 0.52, 0., w * 0.45, h * 0.52, w * 0.65);
-            glow.add_color_stop_rgba(0., r, g, b, 0.68);
-            glow.add_color_stop_rgba(1., r, g, b, 0.);
-            let _ = c.set_source(&glow);
-            let fade = gtk::cairo::LinearGradient::new(0., 0., 0., h);
-            for (offset, opacity) in [(0., 0.), (0.26, 1.), (0.74, 1.), (1., 0.)] {
-                fade.add_color_stop_rgba(offset, 1., 1., 1., opacity);
-            }
-            let _ = c.mask(&fade);
-            let t = phase.get();
-            let energy = if play.get() { amp.get() } else { 0. };
-            if play.get() {
-                phase.set(t + 0.032)
-            }
-            // Layer broad translucent ribbons behind the record.
-            for i in 0..3 {
-                let k = i as f64;
-                let start = h * (0.32 + 0.12 * k + (0.07 + energy * 0.16) * (t + k).sin());
-                let end =
-                    h * (0.54 + 0.09 * k + (0.11 + energy * 0.14) * (t * 0.82 + k * 1.6).cos());
-                let ribbon = LinearGradient::new(0., start, w, end);
-                ribbon.add_color_stop_rgba(0., 0.37 + 0.25 * k, 0.84 - 0.18 * k, 1., 0.32);
-                ribbon.add_color_stop_rgba(0.5, r, g, b, 0.12);
-                ribbon.add_color_stop_rgba(1., 0.95 - 0.24 * k, 0.50 + 0.19 * k, 1., 0.36);
-                c.move_to(-2., start);
-                c.curve_to(
-                    w * 0.28,
-                    start - h * 0.44,
-                    w * 0.69,
-                    end + h * 0.34,
-                    w + 2.,
-                    end,
-                );
-                c.line_to(w + 2., end + h * (0.055 + energy * 0.12));
-                c.curve_to(
-                    w * 0.73,
-                    end + h * 0.55,
-                    w * 0.25,
-                    start - h * 0.36,
-                    -2.,
-                    start + h * 0.14,
-                );
-                c.close_path();
-                let _ = c.set_source(&ribbon);
-                let _ = c.fill();
+            // Feather both pools to transparent before the edges of the deck.
+            let t = elapsed.get();
+            let energy = amp.get().clamp(0., 1.);
+            let drift = (t * 0.27).sin();
+            let lift = (t * 0.34).cos();
+            for (px,py,rx,ry,red,green,blue,alpha) in [
+                (0.32 + 0.065*drift, 0.48 + 0.06*lift, 0.38, 0.44, r,g,b,0.65),
+                (0.70 + 0.055*lift, 0.52 - 0.07*drift, 0.35, 0.43,
+                    r*0.52+0.13, g*0.52+0.32, b*0.52+0.45,0.51),
+            ] {
+                let _ = c.save();
+                c.translate(w*px, h*py);
+                c.scale(w*rx,h*ry);
+                let light = RadialGradient::new(0.,0.,0.,0.,0.,1.);
+                for (offset, opacity) in [(0.,1.),(0.38,0.78),(0.73,0.23),(1.,0.)] {
+                    light.add_color_stop_rgba(offset,red,green,blue,alpha*opacity*(1.+0.10*energy));
+                }
+                let _ = c.set_source(&light);
+                let _ = c.paint();
+                let _ = c.restore();
             }
             let cx = x + size * 0.79;
             let cy = h * 0.5;
@@ -152,7 +131,7 @@ impl Deck {
             }
             let _ = c.save();
             c.translate(cx, cy);
-            c.rotate(t * 0.65);
+            c.rotate(t * 0.24);
             c.translate(-cx, -cy);
             let _ = c.set_source(&record);
             let _ = c.fill();
@@ -190,27 +169,16 @@ impl Deck {
             c.set_source_rgba(1., 1., 1., 0.18);
             let _ = c.stroke();
         });
-        let weak = area.downgrade();
-        let on = playing.clone();
-        glib::timeout_add_local(Duration::from_millis(80), move || {
-            if let Some(a) = weak.upgrade() {
-                if on.get() && a.is_mapped() {
-                    a.queue_draw()
-                }
-                glib::ControlFlow::Continue
-            } else {
-                glib::ControlFlow::Break
-            }
-        });
         let background = gtk::DrawingArea::new();
         let target = color.clone();
-        let current = Cell::new(DEFAULT);
+        let face = area.downgrade();
         background.set_draw_func(move |bg, c, w, h| {
             let (r, g, b) = target.get();
             let (a, d, e) = current.get();
             let mix = |x: f64, y: f64| x + (y - x) * 0.10;
             let col = (mix(a, r), mix(d, g), mix(e, b));
             current.set(col);
+            if let Some(area)=face.upgrade(){area.queue_draw();}
             if (r - a).abs() + (g - d).abs() + (b - e).abs() > 0.012 {
                 let weak = bg.downgrade();
                 glib::timeout_add_local_once(Duration::from_millis(32), move || {
@@ -233,22 +201,50 @@ impl Deck {
                 let _ = c.paint();
             }
         });
+        let picture=gtk::Picture::for_filename("local.volna.Player.svg");
+        picture.set_content_fit(gtk::ContentFit::Cover);
+        picture.set_can_shrink(true);
         Self {
+            picture,
             level,
             background,
             area,
             image,
             color,
-            playing,
+            phase,
+            animation: RefCell::new(None),
         }
     }
     pub fn set(&self, p: Option<Pixbuf>) {
         self.color.set(p.as_ref().map(tint).unwrap_or(DEFAULT));
         self.background.queue_draw();
+        if let Some(ref image)=p {
+            self.picture.set_paintable(Some(&gtk::gdk::Texture::for_pixbuf(image)));
+        } else {
+            self.picture.set_filename(Some("local.volna.Player.svg"));
+        }
         *self.image.borrow_mut() = p;
         self.area.queue_draw()
     }
     pub fn play(&self, on: bool) {
-        self.playing.set(on)
+        let mut animation = self.animation.borrow_mut();
+        if !on {
+            if let Some(tick) = animation.take() { tick.remove(); }
+            return;
+        }
+        if animation.is_some() { return; }
+        let phase = self.phase.clone();
+        let last = Cell::new(None);
+        *animation = Some(self.area.add_tick_callback(move |area, clock| {
+            let now = clock.frame_time();
+            let delta = now - last.get().unwrap_or(now);
+            if last.get().is_none() || delta >= 32_000 {
+                last.set(Some(now));
+                // Never jump ahead after the window was hidden.
+                phase.set(phase.get() + delta.clamp(0, 60_000) as f64 / 1e6);
+                area.queue_draw();
+            }
+            glib::ControlFlow::Continue
+        }));
     }
 }

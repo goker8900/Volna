@@ -171,7 +171,9 @@ impl Player {
                             t["artists"][0]["name"].as_str()?,
                             t["id"],
                             t["durationMs"],
-                            t["coverUri"],
+                            (["coverUri","ogImage"].iter().filter_map(|k| t[*k].as_str())
+                                .chain(t["albums"][0]["coverUri"].as_str())
+                                .find(|s| !s.is_empty()).unwrap_or("")),
                             t["artists"]
                                 .as_array()?
                                 .iter()

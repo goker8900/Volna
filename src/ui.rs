@@ -75,6 +75,32 @@ use Event::*;
 fn strv(v: &V) -> &str {
     v.as_str().unwrap_or("")
 }
+fn artwork_url(raw: &str, size: &str) -> Option<String> {
+    let raw = raw.trim();
+    let bare = raw.strip_prefix("https://").or_else(||raw.strip_prefix("http://"))
+        .or_else(||raw.strip_prefix("//")).unwrap_or(raw);
+    let (host,path) = bare.split_once('/')?;
+    if !matches!(host, "avatars.yandex.net" | "music-avatars.music.yandex.net")
+        || path.is_empty() || path.contains(['{','}', ' ']) { return None; }
+    Some(format!("https://{host}/{}", path.replace("%%",size)))
+}
+
+#[test]
+fn cover_hosts_and_sizes() {
+    for host in ["avatars.yandex.net", "music-avatars.music.yandex.net"] {
+        for prefix in ["", "//", "http://", "https://"] {
+            let raw = format!("{prefix}{host}/get-music-content/175191/b5446ac8.a.8705586-1/%%");
+            for size in ["100x100","400x400"] {
+                let url = artwork_url(&raw,size).unwrap();
+                assert_eq!(url,format!("https://{host}/get-music-content/175191/b5446ac8.a.8705586-1/{size}"));
+            }
+        }
+    }
+    for raw in ["https://", "avatars.yandex.net.invalid/%%", "https://avatars.yandex.net@invalid/%%"] {
+        assert!(artwork_url(raw,"400x400").is_none());
+    }
+}
+
 fn key(t: &V) -> String {
     t[2].as_str()
         .map(String::from)
@@ -95,6 +121,27 @@ fn sig(t: &V) -> String {
     )
 }
 const HISTORY_LIMIT: usize = 300;
+const WAVE_AHEAD: usize = 24;
+const PREPARE_AHEAD: usize = 6;
+
+fn needs_wave_rows(len: usize, current: Option<usize>, preview: bool) -> bool {
+    if len == 0 { return false; }
+    match current {
+        Some(i) => len.saturating_sub(i + 1) < WAVE_AHEAD,
+        None => preview && len < WAVE_AHEAD,
+    }
+}
+
+#[test]
+fn wave_lookahead() {
+    assert!(!needs_wave_rows(0, None, true));
+    assert!(needs_wave_rows(4, None, true));
+    assert!(!needs_wave_rows(24, None, true));
+    assert!(!needs_wave_rows(4, None, false));
+    assert!(needs_wave_rows(1, Some(0), false));
+    assert!(!needs_wave_rows(30, Some(5), false));
+    assert!(needs_wave_rows(30, Some(6), false));
+}
 
 fn identities(title: &str, artist: &str, id: &str) -> Vec<String> {
     let mut ids = Vec::new();
@@ -505,16 +552,13 @@ impl App {
     fn refill(&mut self) {
         if self.mode != "wave"
             || self.refilling
-            || self.idx.is_none()
+            || !needs_wave_rows(self.rows.len(), self.idx, self.preview)
             || Instant::now() < self.refill_at
         {
             return;
         }
-        if self.rows.len() > self.idx.unwrap() + 5 {
-            return;
-        }
         let mut hist = self.cfg["history"].clone();
-        for t in self.rows.iter().rev().take(HISTORY_LIMIT + 6) {
+        for t in self.rows.iter().rev().take(HISTORY_LIMIT + WAVE_AHEAD) {
             hist.as_array_mut().unwrap().push(json!(keys(t, "")))
         }
         let (token, tx, job) = (self.token.clone(), self.tx.clone(), self.job);
@@ -565,7 +609,7 @@ impl App {
             return;
         }
         self.refill();
-        if self.preparing || self.queue.len() >= 3 || Instant::now() < self.retry_at {
+        if self.preparing || self.queue.len() >= PREPARE_AHEAD || Instant::now() < self.retry_at {
             return;
         }
         let i = self.next_index(self.queue.back().map(|x| x.0).or(self.idx).unwrap() + 1);
@@ -603,6 +647,9 @@ impl App {
     fn tick(&mut self) {
         self.studio_tick();
         self.thumbnails();
+        if self.preview && self.idx.is_none() {
+            self.refill();
+        }
         self.cover
             .play(self.active && !self.paused && self.cfg["motion"] != false);
         if let Some(end) = self.deadline {
@@ -658,6 +705,10 @@ impl App {
                         self.rows[0][0] = p["name"].clone();
                         self.rows[0][1] = p["artist"].clone();
                         self.rows[0][3] = json!((self.audio.number("duration") * 1000.) as u64);
+                        if let Some(row) = self.rows[0].as_array_mut() {
+                            row.push(p["art"].clone());
+                            row.push(p["artist"].clone());
+                        }
                         self.draw();
                     }
                     self.title.set_text(strv(&p["name"]));
@@ -713,11 +764,11 @@ impl App {
         }
     }
     fn artwork(&mut self, p: &V) {
-        let art = strv(&p["art"]);
+        let art = artwork_url(strv(&p["art"]), "400x400").unwrap_or_default();
         if self.art != art {
-            self.art = art.into();
+            self.art = art.clone();
             self.cover.set(None);
-            if art.starts_with("https://avatars.yandex.net/") {
+            if !art.is_empty() {
                 let (tx, url) = (self.tx.clone(), self.art.clone());
                 thread::spawn(move || {
                     if let Ok(o) = crate::command("curl")
@@ -870,6 +921,8 @@ impl App {
                 transport_icon(&self.toggle, true);
                 self.status.set_text("Остановлено");
                 self.progress.set_fraction(0.);
+                self.timing.set_text("0:00");
+                self.end.set_text("0:00");
             }
             IslandVote(id, n) if self.active && self.track == id => self.vote(n),
             Vote(n) => self.vote(n),
@@ -910,6 +963,7 @@ impl App {
                 self.timer.popdown();
             }
             Seek(n) => {
+                let n=n.clamp(0.,100.);
                 self.fade.end_overlap();
                 if self.active {
                     self.audio
@@ -1035,9 +1089,15 @@ impl App {
                                 .map(|t| json!(keys(t, ""))),
                         );
                         let extra = fresh(&batch, &hist, &self.cfg["cache"]);
-                        self.rows.extend(extra);
-                        self.draw();
-                        self.refill_at = Instant::now() + Duration::from_secs(2);
+                        let old_len = self.rows.len();
+                        let delay = if extra.is_empty() {
+                            Duration::from_secs(15)
+                        } else {
+                            self.rows.extend(extra);
+                            self.append_wave_rows(old_len);
+                            Duration::from_millis(650)
+                        };
+                        self.refill_at = Instant::now() + delay;
                         self.prepare();
                     }
                     _ => self.refill_at = Instant::now() + Duration::from_secs(15),
@@ -1235,7 +1295,11 @@ pub fn launch() {
         overlay.set_child(Some(&cover.background));
         overlay.add_overlay(&root);
         overlay.set_measure_overlay(&root,true);
-        w.set_child(Some(&overlay));
+        let pages=gtk::Stack::new();
+        pages.set_hhomogeneous(false);
+        pages.set_vhomogeneous(false);
+        pages.add_named(&overlay,Some("full"));
+        w.set_child(Some(&pages));
         let (tx, rx) = channel();
         let profile = strv(&extras::accounts()["active"]).to_string();
         let path=extras::settings(&profile);
@@ -1308,9 +1372,9 @@ pub fn launch() {
         let progress = gtk::ProgressBar::new();
         let click = gtk::GestureClick::new();
         let send = tx.clone();
-        let bar = progress.clone();
+        let bar = progress.downgrade();
         click.connect_pressed(move |_, _, x, _| {
-            let _ = send.send(Seek(100. * x / bar.width().max(1) as f64));
+            if let Some(bar)=bar.upgrade(){let _ = send.send(Seek((100. * x / bar.width().max(1) as f64).clamp(0.,100.)));}
         });
         progress.add_controller(click);
         let timebar=gtk::Box::new(H,12);timebar.add_css_class("timebar");timebar.append(&timing);timebar.append(&progress);timebar.append(&end);deck.append(&timebar);deck.append(&controls);
@@ -1412,15 +1476,133 @@ pub fn launch() {
         w.add_controller(keys);
         toggle.set_tooltip_text(Some("Пробел — пауза · Ctrl + ← / → — сменить трек"));
         let studio=studio::Studio::new(&wave,&favorites,&links,&right,&scroll,&top,&tx);
- let mini=gtk::ToggleButton::new();mini.set_icon_name("view-restore-symbolic");mini.set_tooltip_text(Some("Мини-плеер • повторное нажатие вернёт очередь"));top.append(&mini);
- let compact_title=label("VOLNA   /   MINI","smallbrand");compact_title.set_hexpand(true);compact_title.set_visible(false);top.insert_child_after(&compact_title,Some(&mark));
- let restore_size=std::cell::Cell::new((1060,754,false));
- let win=w.downgrade();let row=top.downgrade();let small=mini.downgrade();
- let widgets=[right.clone().upcast::<gtk::Widget>(),bottom.clone().upcast(),badge.clone().upcast(),cover.area.clone().upcast()];
- mini.connect_toggled(move|b|{let compact=b.is_active();for widget in &widgets{widget.set_visible(!compact);}
- if let Some(row)=row.upgrade(){let mut ch=row.first_child();while let Some(v)=ch{ch=v.next_sibling();if v!=small.upgrade().unwrap().upcast::<gtk::Widget>(){v.set_visible(!compact);}}}
- compact_title.set_visible(compact);mark.set_visible(true);b.set_icon_name(if compact{"view-fullscreen-symbolic"}else{"view-restore-symbolic"});
- if let Some(win)=win.upgrade(){if compact{restore_size.set((win.width(),win.height(),win.is_maximized()));win.unmaximize();win.set_default_size(420,265);}else{let (width,height,max)=restore_size.get();win.set_default_size(width,height);if max{win.maximize();}} studio::pin(&win,compact);}});
+ let mini=gtk::ToggleButton::new();mini.set_icon_name("view-restore-symbolic");top.append(&mini);
+        let card=gtk::Box::new(D,0);
+        card.add_css_class("nowplaying");
+        pages.add_named(&card,Some("mini"));
+        let art=gtk::Overlay::new();
+        art.set_vexpand(true);
+        art.set_height_request(108);
+        art.set_overflow(gtk::Overflow::Hidden);
+        art.add_css_class("sleeve");
+        art.add_overlay(&cover.picture);
+        let back=gtk::Button::from_icon_name("view-fullscreen-symbolic");
+        back.set_tooltip_text(Some("Вернуться к очереди · Esc"));
+        back.set_halign(gtk::Align::End);
+        back.set_valign(gtk::Align::Start);
+        back.add_css_class("back");
+        art.add_overlay(&back);
+        card.append(&art);
+        let info=gtk::Box::new(H,8);
+        info.add_css_class("details");
+        let text=gtk::Box::new(D,2);
+        text.set_hexpand(true);
+        for (src,class) in [(&title,"trackname"),(&artist,"byline")] {
+            let line=label("",class);
+            line.set_max_width_chars(22);
+            src.bind_property("label",&line,"label").sync_create().build();
+            src.bind_property("label",&line,"tooltip-text").sync_create().build();
+            text.append(&line);
+        }
+        let handle=gtk::WindowHandle::new();
+        handle.set_child(Some(&text));
+        handle.set_hexpand(true);
+        info.append(&handle);
+        let sound=gtk::MenuButton::new();
+        sound.set_icon_name("audio-volume-high-symbolic");
+        sound.set_tooltip_text(Some("Громкость"));
+        let pop=gtk::Popover::new();
+        let gain=gtk::Scale::new(H,Some(&volume.adjustment()));
+        gain.set_width_request(148);
+        pop.set_child(Some(&gain));
+        sound.set_popover(Some(&pop));
+        info.append(&sound);
+        card.append(&info);
+        let seek=gtk::Scale::with_range(H,0.,1.,0.001);
+        seek.set_hexpand(true);
+        seek.set_draw_value(false);
+        seek.set_tooltip_text(Some("Перемотка"));
+        progress.bind_property("fraction",&seek.adjustment(),"value").sync_create().build();
+        let send=tx.clone();
+        // AT-SPI writes the adjustment directly, bypassing change-value.
+        // Ignore updates reflected from the playback clock.
+        let clock_bar=progress.downgrade();
+        seek.connect_value_changed(move |slider|{
+            let value=slider.value();
+            if let Some(bar)=clock_bar.upgrade() {
+                if (bar.fraction()-value).abs()>1e-8 {
+                    let _=send.send(Seek(value.clamp(0.,1.)*100.));
+                }
+            }
+        });
+        let rail=gtk::Box::new(H,8);
+        rail.add_css_class("rail");
+        for (src,first) in [(&timing,true),(&end,false)] {
+            let stamp=label("","time");
+            src.bind_property("label",&stamp,"label").sync_create().build();
+            rail.append(&stamp);
+            if first {rail.append(&seek);}
+        }
+        card.append(&rail);
+        let compact=mini.downgrade();
+        back.connect_clicked(move |_|if let Some(b)=compact.upgrade(){b.set_active(false)});
+        let shortcut=gtk::EventControllerKey::new();
+        let compact=mini.downgrade();
+        shortcut.set_propagation_phase(gtk::PropagationPhase::Capture);
+        shortcut.connect_key_pressed(move|_,key,_,mods|{
+            if mods==gtk::gdk::ModifierType::CONTROL_MASK && matches!(key.to_unicode(),Some('m'|'ь')){
+                if let Some(b)=compact.upgrade(){
+                    b.set_active(!b.is_active());
+                    return glib::Propagation::Stop;
+                }
+            }
+            if key==gtk::gdk::Key::Escape {
+                if let Some(b)=compact.upgrade().filter(|b|b.is_active()){
+                    b.set_active(false);return glib::Propagation::Stop;
+                }
+            }
+            glib::Propagation::Proceed
+        });
+        w.add_controller(shortcut);
+        let restore_size=std::cell::Cell::new((1060,754,false));
+        let win=w.downgrade();
+        let stack=pages.downgrade();
+        let deck_ref=deck.downgrade();
+        let focus=toggle.downgrade();
+        mini.set_tooltip_text(Some("Открыть мини-плеер · Ctrl+M"));
+        mini.connect_toggled(move|b|{
+            let (Some(win),Some(stack),Some(deck))=(win.upgrade(),stack.upgrade(),deck_ref.upgrade()) else{return};
+            let small=b.is_active();
+            if small {
+                let (width,height)=if win.width()>0 && win.height()>0 {
+                    (win.width(),win.height())
+                } else {win.default_size()};
+                restore_size.set((width,height,win.is_maximized()));
+                win.unmaximize();
+                deck.remove(&controls);
+                controls.set_spacing(12);
+                card.append(&controls);
+                stack.set_visible_child_name("mini");
+                win.set_default_size(344,478);
+            } else {
+                card.remove(&controls);
+                controls.set_spacing(14);
+                deck.append(&controls);
+                stack.set_visible_child_name("full");
+                let (width,height,max)=restore_size.get();
+                win.set_default_size(width,height);
+                if max{win.maximize();}
+            }
+            studio::pin(&win,small);
+            if let Some(btn)=focus.upgrade(){btn.grab_focus();}
+        });
+        if std::env::var_os("VOLNA_MINI").is_some(){
+            let button=mini.clone();
+            let first=std::cell::Cell::new(true);
+            w.connect_map(move |_|{
+                if first.replace(false){button.set_active(true);}
+            });
+        }
  let mut state = App { studio,
             votes: V::Null,
             busy: false,
