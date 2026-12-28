@@ -1,0 +1,88 @@
+name: Volna Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md']
+  pull_request:
+    paths-ignore: ['**.md']
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+jobs:
+  portable:
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify and unpack the pinned Volna 2.1 runtime
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/goker8900/Volna-Downloads/releases/download/v2.1.0/Volna.exe'
+          curl.exe -fsSL --retry 3 $url -o runtime.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          if ((Get-FileHash runtime.exe).Hash -ne 'e3d48f081f8dbb03ea3702cc8a5e19f9f3eae35013b75e90d55eacfed831503f') { throw 'Runtime digest mismatch' }
+          python -m zipfile -e runtime.exe windows/app
+          if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
+          Remove-Item windows/app/Volna.exe
+          Copy-Item *.py,search.cjs,local.volna.Player.svg -Destination windows/app -Exclude test_*.py -Force
+          windows/app/.venv/Scripts/python.exe -m unittest discover -s . -p 'test_*.py'
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-rust
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-mpv
+      - name: Test and compile native Windows player
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          cargo test --locked -- --test-threads=1
+          cargo build --locked
+          strip -o windows/app/Volna.exe target/debug/volna.exe
+      - name: Pack portable runtime
+        working-directory: windows
+        run: python pack.py
+      - name: Build launcher and verify archive
+        shell: msys2 {0}
+        working-directory: windows
+        run: |
+          set -euo pipefail
+          export VOLNA_BUILD=app-$(sha256sum payload.zip | cut -c1-16)
+          cargo build --release --locked
+          mkdir -p ../dist
+          cat target/release/volna-portable.exe payload.zip > ../dist/Volna.exe
+          cd ../dist
+          sha256sum Volna.exe > SHA256SUMS
+          echo "$GITHUB_SHA" > source-commit.txt
+      - name: Smoke test on Windows
+        shell: pwsh
+        run: |
+          python -m zipfile -t dist/Volna.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Archive check failed' }
+          $env:LOCALAPPDATA = Join-Path $env:RUNNER_TEMP 'volna-check'
+          New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
+          $launcher = Start-Process ./dist/Volna.exe -PassThru
+          if (!$launcher.WaitForExit(90000)) { throw 'Launcher timed out' }
+          foreach ($i in 1..45) {
+            $app = Get-Process -Name Volna -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$env:LOCALAPPDATA\Volna\*" -and $_.MainWindowTitle -eq 'Volna' }
+            if ($app) { $app | Stop-Process; exit 0 }
+            Start-Sleep 1
+          }
+          throw 'Player window did not appear'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Volna-win64-${{ github.sha }}
+          path: dist/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
