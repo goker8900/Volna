@@ -182,7 +182,7 @@ pub(super) fn create() -> (gtk::ListView, Thumbs) {
 }
 impl App {
     pub(super) fn focus_song(&mut self, i: usize) {
-        if self.likes_view.is_some() || i >= self.thumbs.store.n_items() as usize {
+        if self.search_rows.is_some() || self.likes_view.is_some() || i >= self.thumbs.store.n_items() as usize {
             return;
         }
         {
@@ -287,7 +287,7 @@ impl App {
         s.cache.insert(url, image);
     }
     pub(super) fn append_wave_rows(&mut self, start: usize) {
-        if self.likes_view.is_some() { return; }
+        if self.search_rows.is_some() || self.likes_view.is_some() { return; }
         if self.thumbs.store.n_items() as usize != start {
             self.draw();
             return;
@@ -298,21 +298,21 @@ impl App {
         self.count.set_text(&self.rows.len().to_string());
     }
     pub(super) fn draw(&mut self) {
-        if self.likes_view.is_none() {
+        if self.search_rows.is_none() && self.likes_view.is_none() {
             self.render_list();
         }
     }
     pub(super) fn render_list(&mut self) {
-        let browsing = self.likes_view.is_some();
-        let rows = self.likes_view.as_ref().unwrap_or(&self.rows);
+        let browsing = self.search_rows.is_some() || self.likes_view.is_some();
+        let rows = self.search_rows.as_ref().or(self.likes_view.as_ref()).unwrap_or(&self.rows);
         let wave = !browsing && self.mode == "wave";
-        let likes = browsing || self.mode == "sync" && strv(&self.cfg["source"]).is_empty();
+        let likes = self.search_rows.is_none() && (browsing || self.mode == "sync" && strv(&self.cfg["source"]).is_empty());
         for (widget, on) in [
             (self.studio.wave.upcast_ref::<gtk::Widget>(), wave),
             (self.studio.likes.upcast_ref(), likes),
             (
                 self.studio.playlist.upcast_ref(),
-                !likes && self.mode == "sync",
+                !browsing && !likes && self.mode == "sync",
             ),
         ] {
             if on {
@@ -322,12 +322,13 @@ impl App {
             }
         }
         self.heading.set_text(match self.mode {
-            "recent" => "Из истории",
+            _ if self.search_rows.is_some() => "Яндекс Музыка",
+            "recent" if !browsing => "Из истории",
             _ if browsing => "Мне нравится",
             "wave" => "Моя волна",
             "sync" if strv(&self.cfg["source"]).is_empty() => "Мне нравится",
             "sync" => "Плейлист",
-            _ => "Поиск Spotify",
+            _ => "Яндекс Музыка",
         });
         self.count.set_text(&rows.len().to_string());
         let current = if browsing { None } else { self.idx };

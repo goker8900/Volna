@@ -30,13 +30,6 @@ if exist "%LocalAppData%\Programs\Python\Python312\python.exe" (
 )
 .venv\Scripts\python.exe -m pip install -r requirements.txt || goto fail
 .venv\Scripts\python.exe -c "import win32cred, yandex_music, sounddevice, vosk" || goto fail
-set "PATH=%ProgramFiles%\nodejs;%PATH%"
-where npm.cmd >nul 2>&1
-if errorlevel 1 (
-  winget install -e --id OpenJS.NodeJS.LTS || goto fail
-)
-call npm.cmd ci || goto fail
-call node_modules\.bin\playwright-core.cmd install chromium || goto fail
 if not exist "vosk-model-small-ru-0.22\am\final.mdl" (
   choice /m "Download the optional Russian voice model and enable microphone commands"
   if not errorlevel 2 (

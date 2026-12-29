@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-set "PATH=%ProgramFiles%\nodejs;%PATH%;C:\msys64\ucrt64\bin"
+set "PATH=%PATH%;C:\msys64\ucrt64\bin"
 set "XDG_DATA_DIRS=C:\msys64\ucrt64\share"
 set "GSETTINGS_SCHEMA_DIR=C:\msys64\ucrt64\share\glib-2.0\schemas"
 set "PYTHONUTF8=1"

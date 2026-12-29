@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ['v*']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
     paths-ignore: ['**.md']
   pull_request:
     paths-ignore: ['**.md']
@@ -20,6 +20,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Match release tag to package version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: python
+        run: |
+          import os, tomllib
+          with open('Cargo.toml', 'rb') as manifest:
+              version = tomllib.load(manifest)['package']['version']
+          if os.environ['GITHUB_REF_NAME'] != 'v' + version:
+              raise SystemExit('Tag does not match Cargo.toml')
       - name: Verify and unpack the pinned Volna 2.1 runtime
         shell: pwsh
         run: |
@@ -29,8 +38,9 @@ jobs:
           if ((Get-FileHash runtime.exe).Hash -ne 'e3d48f081f8dbb03ea3702cc8a5e19f9f3eae35013b75e90d55eacfed831503f') { throw 'Runtime digest mismatch' }
           python -m zipfile -e runtime.exe windows/app
           if ($LASTEXITCODE -ne 0) { throw 'Extraction failed' }
-          Remove-Item windows/app/Volna.exe
-          Copy-Item *.py,search.cjs,local.volna.Player.svg -Destination windows/app -Exclude test_*.py -Force
+          Remove-Item windows/app/Volna.exe,windows/app/*.py
+          Remove-Item windows/app/node.exe,windows/app/node_modules,windows/app/search.cjs -Recurse -Force
+          Copy-Item *.py,local.volna.Player.svg -Destination windows/app -Exclude test_*.py -Force
           windows/app/.venv/Scripts/python.exe -m unittest discover -s . -p 'test_*.py'
       - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
         with:
@@ -86,3 +96,22 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    needs: portable
+    if: github.repository == 'goker8900/Volna' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: Volna-win64-${{ github.sha }}
+      - name: Publish verified Windows executable
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          test "$(cat source-commit.txt)" = "$GITHUB_SHA"
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes Volna.exe SHA256SUMS source-commit.txt

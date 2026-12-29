@@ -28,7 +28,9 @@ mod queue;
 mod studio;
 type Tx = Sender<Event>;
 enum Event {
+    Query(String,bool), SearchResult(u64,Result<Vec<V>,String>),
     OptionSet(&'static str, bool),
+    TimedText(u64,R),
     Import,
     Imported(String, bool),
     Replay(V),
@@ -344,6 +346,9 @@ struct App {
     preview: bool,
     likes_view: Option<Vec<V>>,
     browse_id: u64,
+    search_rows: Option<Vec<V>>,
+    search_id:u64,
+    query: gtk::Entry,
     rows: Vec<V>,
     idx: Option<usize>,
     generation: u64,
@@ -430,19 +435,17 @@ impl App {
         }
     }
     fn load(&mut self, mode: &'static str, q: String) {
-        if mode != "catalog" && self.token.is_empty() {
+        if self.token.is_empty() {
             self.status.set_text("Для этого войди в Яндекс");
             return;
         }
-        if mode == "catalog" && q.trim().is_empty() {
-            return;
-        }
+
         let silent = mode == "refresh";
         self.preview = mode == "preview";
         let mode = if self.preview { "wave" } else { mode };
         let mode = if silent { "sync" } else { mode };
         if !silent {
-            self.studio.pages.set_visible_child_name("list");
+            if mode!="wave" || self.search_rows.is_none(){self.studio.pages.set_visible_child_name("list");}
             if mode != "wave" {
                 self.likes_view = None;
             }
@@ -476,13 +479,6 @@ impl App {
                         json!({"arg":mode,"token":token,"src":q,"last":cursor,"track":[q,""]}),
                     )?;
                     let a = r.as_array().ok_or("Нет результатов")?;
-                    if mode == "catalog" {
-                        return Ok(V::Array(
-                            a.iter()
-                                .map(|x| json!([x[0], x[1][0], x[2], x[3], x[4]]))
-                                .collect(),
-                        ));
-                    }
                     if mode != "wave" {
                         return Ok(r);
                     }
@@ -527,14 +523,14 @@ impl App {
         }
         self.focus_song(i);
         self.status.set_text("Подключаю Яндекс Музыку…");
-        let (tx, job, token, catalog) = (
+        let (tx, job, token) = (
             self.tx.clone(),
             self.job,
             self.token.clone(),
-            self.mode == "catalog",
+
         );
         thread::spawn(move || {
-            let r = resolve(&t, &token, catalog, false);
+            let r = resolve(&t, &token, false);
             let _ = tx.send(Found(job, i, r));
         });
     }
@@ -616,28 +612,28 @@ impl App {
         let Some(next) = self.rows.get(i).cloned() else {
             return;
         };
-        let (token, tx, job, catalog) = (
+        let (token, tx, job) = (
             self.token.clone(),
             self.tx.clone(),
             self.job,
-            self.mode == "catalog",
+
         );
         self.preparing = true;
         thread::spawn(move || {
-            let _ = tx.send(Prepared(job, i, resolve(&next, &token, catalog, false)));
+            let _ = tx.send(Prepared(job, i, resolve(&next, &token, false)));
         });
     }
     fn decorate(&self, i: usize, p: &mut V) {
         let t = &self.rows[i];
         p["origin"] = json!(match self.mode {
             "wave" => "МОЯ ВОЛНА",
-            "catalog" => "ПОИСК SPOTIFY",
+            "catalog" => "ЯНДЕКС МУЗЫКА",
             "recent" => "ИСТОРИЯ",
             "sync" if strv(&self.cfg["source"]).is_empty() => "МНЕ НРАВИТСЯ",
             _ => "ПЛЕЙЛИСТ",
         });
         let mut ids = identities(strv(&p["name"]), strv(&p["artist"]), strv(&p["id"]));
-        if self.mode != "catalog" && t[0] != "На паузе" {
+        if t[0] != "На паузе" {
             ids.extend(keys(t, ""));
         }
         ids.sort_unstable();
@@ -803,7 +799,34 @@ impl App {
         if matches!(&e, Toggle | Next | Prev | Play(_, true) | Load("wave", _)) {
             self.sleeping = false
         }
+        if matches!(&e,BrowseLikes|ShowWave|Replay(_)|Load("sync",_)|Load("wave",_)|Select(_)){
+            self.query.set_text("");
+            if self.search_rows.take().is_some(){self.search_id+=1;self.render_list();}
+        }
         match e {
+            Query(q,force)=>{
+                self.search_id+=1;
+                let id=self.search_id;
+                if q.is_empty()||(!force&&q.chars().count()<2){
+                    if self.search_rows.take().is_some(){self.render_list();if let Some(i)=self.idx{self.focus_song(i);}}
+                    return
+                }
+                if q!=self.query.text().trim(){return}
+                self.search_rows=Some(Vec::new());
+                self.studio.pages.set_visible_child_name("list");self.render_list();
+                self.heading.set_text("Ищу в Яндексе…");
+                let (tx,token,profile)=(self.tx.clone(),self.token.clone(),self.profile.clone());
+                thread::spawn(move||{let _=tx.send(SearchResult(id,crate::search::find(&token,&profile,&q)));});
+            }
+            SearchResult(id,r)=>{
+                if self.search_rows.is_none()||self.search_id!=id{return}
+                match r{
+                    Ok(rows) if rows.is_empty()=>self.heading.set_text("Ничего не найдено"),
+                    Ok(rows)=>{self.search_rows=Some(rows);self.render_list();}
+                    Err(m)=>{self.heading.set_text("Поиск недоступен");self.status.set_text(&m);}
+                }
+            }
+            TimedText(id,result) => self.show_text(id,result),
             Import => self.import(),
             Imported(id, ok) => {
                 if ok && id == self.track {
@@ -826,6 +849,7 @@ impl App {
                 }
             }
             Replay(t) => {
+                self.reset_queue();
                 self.generation += 1;
                 self.likes_view = None;
                 self.mode = "recent";
@@ -1005,7 +1029,7 @@ impl App {
                 match result {
                     Ok(V::Array(rows)) => {
                         self.likes_view = Some(rows);
-                        self.render_list();
+                        if self.search_rows.is_none(){self.render_list();}
                     }
                     Err(message) => self.heading.set_text(&message),
                     _ => self.heading.set_text("Не удалось загрузить «Мне нравится»"),
@@ -1057,22 +1081,27 @@ impl App {
                 Err(m) => self.status.set_text(&m),
             },
             Play(i, m) => {
-                if let Some(likes) = &self.likes_view {
-                    if i >= likes.len() {
-                        return;
-                    }
-                    // Commit the new source only on explicit track activation.
+                if let Some(view)=self.search_rows.as_ref().or(self.likes_view.as_ref()){
+                    if i>=view.len(){return;}
                     self.reset_queue();
-                    self.generation += 1;
-                    self.mode = "sync";
-                    self.preview = false;
-                    self.source.set_text("");
-                    self.cfg["source"] = json!("");
-                    self.save();
-                    self.rows = self.likes_view.take().unwrap();
+                    self.generation+=1;
+                    self.preview=false;
+                    self.browse_id+=1;
+                    if let Some(rows)=self.search_rows.take(){
+                        self.search_id+=1;
+                        self.likes_view=None;
+                        self.mode="catalog";
+                        self.rows=rows;
+                        self.query.set_text("");
+                    }else{
+                        self.mode="sync";
+                        self.source.set_text("");
+                        self.cfg["source"]=json!("");
+                        self.save();
+                        self.rows=self.likes_view.take().unwrap();
+                    }
+                    self.idx=None;
                     self.render_list();
-                    self.idx = None;
-                    // The visible model already contains exactly these tracks.
                 }
                 self.play(i, m)
             }
@@ -1191,7 +1220,7 @@ impl App {
                     self.audio
                         .cmd(&["set", "pause", if self.paused { "yes" } else { "no" }]);
                     transport_icon(&self.toggle, self.paused);
-                } else if self.likes_view.is_some() {
+                } else if self.search_rows.is_some() || self.likes_view.is_some() {
                     self.event(Play(self.thumbs.selected(), true))
                 } else if !self.rows.is_empty() {
                     self.play(self.thumbs.selected(), true)
@@ -1316,16 +1345,25 @@ pub fn launch() {
         top.append(&logo);
         let query = gtk::Entry::new();
         query.set_hexpand(true);
-        query.set_placeholder_text(Some("Найти трек в Spotify"));
+        query.set_placeholder_text(Some("Трек или исполнитель в Яндекс Музыке"));
+        query.set_max_length(160);
         query.set_icon_from_icon_name(gtk::EntryIconPosition::Primary,Some("system-search-symbolic"));
         query.set_margin_start(18);top.append(&query);
-        let q = query.clone();
-        let go = btn("Найти", &tx, move || {
-            Load("catalog", q.text().trim().into())
+        let pending=std::rc::Rc::new(std::cell::RefCell::new(None::<glib::SourceId>));
+        let delay=pending.clone();let send=tx.clone();
+        query.connect_changed(move|entry|{
+            if let Some(id)=delay.borrow_mut().take(){id.remove();}
+            let q=entry.text().trim().to_owned();
+            entry.set_icon_from_icon_name(gtk::EntryIconPosition::Secondary,if entry.text().is_empty(){None}else{Some("edit-clear-symbolic")});
+            if q.chars().count()<2{let _=send.send(Query(q,false));return}
+            let (send,slot)=(send.clone(),delay.clone());
+            *delay.borrow_mut()=Some(glib::timeout_add_local_once(Duration::from_millis(330),move||{slot.borrow_mut().take();let _=send.send(Query(q,false));}));
         });
-        let g = go.clone();
-        query.connect_activate(move |_| g.emit_clicked());
-        go.set_icon_name("go-next-symbolic");go.set_tooltip_text(Some("Найти в Spotify · Enter"));top.append(&go);
+        query.connect_icon_release(|e,pos|if pos==gtk::EntryIconPosition::Secondary{e.set_text("")});
+        let q=query.clone();
+        let go=btn("Найти",&tx,move||{if let Some(id)=pending.borrow_mut().take(){id.remove();}Query(q.text().trim().into(),true)});
+        let g=go.clone();query.connect_activate(move |_|g.emit_clicked());
+        go.set_icon_name("go-next-symbolic");go.set_tooltip_text(Some("Найти в Яндекс Музыке · Enter"));top.append(&go);
         let timer = gtk::MenuButton::new();
         timer.set_label("Таймер");
         timer.set_tooltip_text(Some("Таймер сна — поставить музыку на паузу"));
@@ -1449,8 +1487,11 @@ pub fn launch() {
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let send = tx.clone();
         let window = w.downgrade();
+        let field=query.clone();
         keys.connect_key_pressed(move |_, k, _, mods| {
             use gtk::gdk::{Key, ModifierType};
+            if mods==ModifierType::CONTROL_MASK && matches!(k.to_unicode(),Some('f'|'а')){field.grab_focus();field.select_region(0,-1);return glib::Propagation::Stop;}
+            if k==Key::Escape&&!field.text().is_empty(){field.set_text("");return glib::Propagation::Stop;}
             if let Some(win) = window.upgrade() {
                 if let Some(f) = gtk::prelude::GtkWindowExt::focus(&win) {
                     if f.is::<gtk::Text>() || f.is::<gtk::Entry>() {
@@ -1622,7 +1663,7 @@ pub fn launch() {
             mode: "sync",
             preview: false,
             likes_view: None,
-            browse_id: 0,
+            browse_id: 0,search_rows:None,search_id:0,query,
             rows: vec![],
             idx: None,
             generation: 0,
@@ -1738,10 +1779,13 @@ fn duplicates() {
     );
 }
 
-fn resolve(t: &V, token: &str, catalog: bool, metadata_only: bool) -> R {
+fn resolve(t: &V, token: &str, metadata_only: bool) -> R {
     if token.is_empty() {
         return Err("Войди в Яндекс".into());
     }
+    stream_request(json!({"track":t,"token":token,"metadata_only":metadata_only}))
+}
+fn stream_request(request:V)->R {
     let mut proc = crate::command(crate::PYTHON)
         .arg("stream.py")
         .stdin(Stdio::piped())
@@ -1749,7 +1793,7 @@ fn resolve(t: &V, token: &str, catalog: bool, metadata_only: bool) -> R {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
-    let request = json!({"track":t,"token":token,"catalog":catalog,"metadata_only":metadata_only});
+
     proc.stdin
         .take()
         .unwrap()
@@ -1768,7 +1812,7 @@ fn resolve(t: &V, token: &str, catalog: bool, metadata_only: bool) -> R {
 fn live_wave() {
     let token = wallet();
     let rows = run(json!({"arg":"wave","token":token})).unwrap();
-    let p = resolve(&rows[0], &token, false, true).unwrap();
+    let p = resolve(&rows[0], &token, true).unwrap();
     assert_eq!(key(&rows[0]), strv(&p["id"]));
     println!(
         "{} tracks, {} kbps",
@@ -1818,4 +1862,14 @@ fn history_beyond_sixty() {
         fresh(&[json!(["test", "artist", 0])], &h, &V::Null).len(),
         1
     );
+}
+
+#[test]
+#[ignore = "Requires a signed-in Yandex Music account, only requests metadata"]
+fn live_catalog_metadata(){
+    let token=wallet();
+    assert!(!token.is_empty());
+    let rows=crate::search::find(&token,"test","Кино").unwrap();
+    assert!(!rows.is_empty());
+    assert!(rows.iter().all(|t|t[2].as_str().is_some()&&t[5].as_str().is_some()));
 }

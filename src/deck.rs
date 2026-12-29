@@ -1,6 +1,6 @@
 use super::*;
 use gtk::{
-    cairo::{Context, LinearGradient, RadialGradient},
+    cairo::{Context, Format, ImageSurface, LinearGradient, RadialGradient},
     gdk_pixbuf::Pixbuf,
 };
 use std::{
@@ -62,6 +62,19 @@ fn round(c: &Context, x: f64, y: f64, w: f64, r: f64) {
     }
     c.close_path()
 }
+// One mask for both moving lights. Color and music level remain dynamic.
+fn light_mask() -> Option<ImageSurface> {
+    let mask = ImageSurface::create(Format::A8, 512, 512).ok()?;
+    let ctx = Context::new(&mask).ok()?;
+    let light = RadialGradient::new(256., 256., 0., 256., 256., 256.);
+    for (offset, opacity) in [(0., 1.), (0.38, 0.78), (0.73, 0.23), (1., 0.)] {
+        light.add_color_stop_rgba(offset, 1., 1., 1., opacity);
+    }
+    ctx.set_source(&light).ok()?;
+    ctx.paint().ok()?;
+    Some(mask)
+}
+
 pub(super) struct Deck {
     pub picture: gtk::Picture,
     pub area: gtk::DrawingArea,
@@ -70,6 +83,7 @@ pub(super) struct Deck {
     image: Rc<RefCell<Option<Pixbuf>>>,
     color: Rc<Cell<Rgb>>,
     phase: Rc<Cell<f64>>,
+    revision: Rc<Cell<u64>>,
     animation: RefCell<Option<gtk::TickCallbackId>>,
 }
 impl Deck {
@@ -87,7 +101,11 @@ impl Deck {
         let amp = level.clone();
         let phase = Rc::new(Cell::new(0.0f64));
         let elapsed = phase.clone();
-        area.set_draw_func(move |_, c, width, height| {
+        let revision = Rc::new(Cell::new(0u64));
+        let generation = revision.clone();
+        let mask = light_mask();
+        let cached = RefCell::new(None);
+        area.set_draw_func(move |widget, c, width, height| {
             let (w, h) = (width as f64, height as f64);
             let size = (w * 0.65).min(h - 35.).min(520.).max(40.);
             let x = (w - size * 1.25) * 0.5;
@@ -98,20 +116,46 @@ impl Deck {
             let energy = amp.get().clamp(0., 1.);
             let drift = (t * 0.27).sin();
             let lift = (t * 0.34).cos();
-            for (px,py,rx,ry,red,green,blue,alpha) in [
-                (0.32 + 0.065*drift, 0.48 + 0.06*lift, 0.38, 0.44, r,g,b,0.65),
-                (0.70 + 0.055*lift, 0.52 - 0.07*drift, 0.35, 0.43,
-                    r*0.52+0.13, g*0.52+0.32, b*0.52+0.45,0.51),
+            for (px, py, rx, ry, red, green, blue, alpha) in [
+                (
+                    0.32 + 0.065 * drift,
+                    0.48 + 0.06 * lift,
+                    0.38,
+                    0.44,
+                    r,
+                    g,
+                    b,
+                    0.65,
+                ),
+                (
+                    0.70 + 0.055 * lift,
+                    0.52 - 0.07 * drift,
+                    0.35,
+                    0.43,
+                    r * 0.52 + 0.13,
+                    g * 0.52 + 0.32,
+                    b * 0.52 + 0.45,
+                    0.51,
+                ),
             ] {
                 let _ = c.save();
-                c.translate(w*px, h*py);
-                c.scale(w*rx,h*ry);
-                let light = RadialGradient::new(0.,0.,0.,0.,0.,1.);
-                for (offset, opacity) in [(0.,1.),(0.38,0.78),(0.73,0.23),(1.,0.)] {
-                    light.add_color_stop_rgba(offset,red,green,blue,alpha*opacity*(1.+0.10*energy));
+                c.translate(w * px, h * py);
+                let strength = alpha * (1. + 0.10 * energy);
+                if let Some(mask) = &mask {
+                    c.scale(w * rx / 256., h * ry / 256.);
+                    c.rectangle(-256., -256., 512., 512.);
+                    c.clip();
+                    c.set_source_rgba(red, green, blue, strength);
+                    let _ = c.mask_surface(mask, -256., -256.);
+                } else {
+                    c.scale(w * rx, h * ry);
+                    let light = RadialGradient::new(0., 0., 0., 0., 0., 1.);
+                    for (offset, opacity) in [(0., 1.), (0.38, 0.78), (0.73, 0.23), (1., 0.)] {
+                        light.add_color_stop_rgba(offset, red, green, blue, strength * opacity);
+                    }
+                    let _ = c.set_source(&light);
+                    let _ = c.paint();
                 }
-                let _ = c.set_source(&light);
-                let _ = c.paint();
                 let _ = c.restore();
             }
             let cx = x + size * 0.79;
@@ -136,38 +180,64 @@ impl Deck {
             let _ = c.set_source(&record);
             let _ = c.fill();
             let _ = c.restore();
-            c.set_line_width(0.7);
-            for i in 0..46 {
-                circle(c, cx, cy, rad * (0.34 + 0.014 * i as f64));
-                c.set_source_rgba(0.72, 0.74, 0.87, if i % 9 == 0 { 0.29 } else { 0.105 });
+            // The grooves are concentric. Only the reflection beneath them rotates.
+            let paint_face = |c: &Context| {
+                c.set_line_width(0.7);
+                for i in 0..46 {
+                    circle(c, cx, cy, rad * (0.34 + 0.014 * i as f64));
+                    c.set_source_rgba(0.72, 0.74, 0.87, if i % 9 == 0 { 0.29 } else { 0.105 });
+                    let _ = c.stroke();
+                }
+                circle(c, cx, cy, rad);
+                c.set_source_rgba(1., 1., 1., 0.42);
                 let _ = c.stroke();
-            }
-            circle(c, cx, cy, rad);
-            c.set_source_rgba(1., 1., 1., 0.42);
-            let _ = c.stroke();
-            for i in 1..13 {
-                let n = i as f64;
-                round(c, x - n, y - n + 5., size + 2. * n, 17. + n);
-                c.set_source_rgba(0., 0., 0., 0.04);
-                let _ = c.fill();
-            }
-            let _ = c.save();
-            round(c, x, y, size, 16.);
-            c.clip();
-            c.set_source_rgb(0.10, 0.08, 0.19);
-            let _ = c.paint();
-            let borrow = img.borrow();
-            if let Some(p) = borrow.as_ref().or(logo.as_ref()) {
-                let side = if borrow.is_some() { size } else { size * 0.59 };
-                c.translate(x + (size - side) / 2., y + (size - side) / 2.);
-                c.scale(side / p.width() as f64, side / p.height() as f64);
-                c.set_source_pixbuf(p, 0., 0.);
+                for i in 1..13 {
+                    let n = i as f64;
+                    round(c, x - n, y - n + 5., size + 2. * n, 17. + n);
+                    c.set_source_rgba(0., 0., 0., 0.04);
+                    let _ = c.fill();
+                }
+                let _ = c.save();
+                round(c, x, y, size, 16.);
+                c.clip();
+                c.set_source_rgb(0.10, 0.08, 0.19);
                 let _ = c.paint();
+                let borrow = img.borrow();
+                if let Some(p) = borrow.as_ref().or(logo.as_ref()) {
+                    let side = if borrow.is_some() { size } else { size * 0.59 };
+                    c.translate(x + (size - side) / 2., y + (size - side) / 2.);
+                    c.scale(side / p.width() as f64, side / p.height() as f64);
+                    c.set_source_pixbuf(p, 0., 0.);
+                    let _ = c.paint();
+                }
+                let _ = c.restore();
+                round(c, x, y, size, 16.);
+                c.set_source_rgba(1., 1., 1., 0.18);
+                let _ = c.stroke();
+            };
+            let scale = widget.scale_factor().max(1);
+            let key = (width, height, scale, generation.get());
+            let mut slot = cached.borrow_mut();
+            if slot.as_ref().map(|(k, _)| *k) != Some(key) {
+                *slot = None;
+                if let Ok(surface) =
+                    ImageSurface::create(Format::ARgb32, width * scale, height * scale)
+                {
+                    surface.set_device_scale(scale as f64, scale as f64);
+                    if let Ok(ctx) = Context::new(&surface) {
+                        paint_face(&ctx);
+                        if ctx.status().is_ok() {
+                            *slot = Some((key, surface));
+                        }
+                    }
+                }
             }
-            let _ = c.restore();
-            round(c, x, y, size, 16.);
-            c.set_source_rgba(1., 1., 1., 0.18);
-            let _ = c.stroke();
+            if let Some((_, surface)) = slot.as_ref() {
+                let _ = c.set_source_surface(surface, 0., 0.);
+                let _ = c.paint();
+            } else {
+                paint_face(c);
+            }
         });
         let background = gtk::DrawingArea::new();
         let target = color.clone();
@@ -178,7 +248,9 @@ impl Deck {
             let mix = |x: f64, y: f64| x + (y - x) * 0.10;
             let col = (mix(a, r), mix(d, g), mix(e, b));
             current.set(col);
-            if let Some(area)=face.upgrade(){area.queue_draw();}
+            if let Some(area) = face.upgrade() {
+                area.queue_draw();
+            }
             if (r - a).abs() + (g - d).abs() + (b - e).abs() > 0.012 {
                 let weak = bg.downgrade();
                 glib::timeout_add_local_once(Duration::from_millis(32), move || {
@@ -188,20 +260,35 @@ impl Deck {
                 });
             }
             let (r, g, b) = col;
-            let (w, h) = (w as f64, h as f64);
-            for (x, y, red, green, blue, opacity) in [
-                (0.16, 0.16, r, g, b, 0.43),
-                (0.96, 1., 0.12, 0.64, 0.72, 0.26),
-                (0., 1., 0.33, 0.24, 0.76, 0.29),
-            ] {
-                let glow = RadialGradient::new(w * x, h * y, 0., w * x, h * y, w * 0.72);
-                glow.add_color_stop_rgba(0., red, green, blue, opacity);
-                glow.add_color_stop_rgba(1., red, green, blue, 0.);
-                let _ = c.set_source(&glow);
-                let _ = c.paint();
+            // Rasterize the full-window gradients once per palette/size change.
+            // A recorded gradient would otherwise be evaluated on every deck frame.
+            let scale = bg.scale_factor().max(1);
+            let draw = |c: &Context| {
+                let (w, h) = (w as f64, h as f64);
+                for (x, y, red, green, blue, opacity) in [
+                    (0.16, 0.16, r, g, b, 0.43),
+                    (0.96, 1., 0.12, 0.64, 0.72, 0.26),
+                    (0., 1., 0.33, 0.24, 0.76, 0.29),
+                ] {
+                    let glow = RadialGradient::new(w * x, h * y, 0., w * x, h * y, w * 0.72);
+                    glow.add_color_stop_rgba(0., red, green, blue, opacity);
+                    glow.add_color_stop_rgba(1., red, green, blue, 0.);
+                    let _ = c.set_source(&glow);
+                    let _ = c.paint();
+                }
+            };
+            if let Ok(surface) = ImageSurface::create(Format::ARgb32, w * scale, h * scale) {
+                surface.set_device_scale(scale as f64, scale as f64);
+                if let Ok(ctx) = Context::new(&surface) {
+                    draw(&ctx);
+                    let _ = c.set_source_surface(&surface, 0., 0.);
+                    let _ = c.paint();
+                    return;
+                }
             }
+            draw(c);
         });
-        let picture=gtk::Picture::for_filename("local.volna.Player.svg");
+        let picture = gtk::Picture::for_filename("local.volna.Player.svg");
         picture.set_content_fit(gtk::ContentFit::Cover);
         picture.set_can_shrink(true);
         Self {
@@ -212,14 +299,17 @@ impl Deck {
             image,
             color,
             phase,
+            revision,
             animation: RefCell::new(None),
         }
     }
     pub fn set(&self, p: Option<Pixbuf>) {
+        self.revision.set(self.revision.get().wrapping_add(1));
         self.color.set(p.as_ref().map(tint).unwrap_or(DEFAULT));
         self.background.queue_draw();
-        if let Some(ref image)=p {
-            self.picture.set_paintable(Some(&gtk::gdk::Texture::for_pixbuf(image)));
+        if let Some(ref image) = p {
+            self.picture
+                .set_paintable(Some(&gtk::gdk::Texture::for_pixbuf(image)));
         } else {
             self.picture.set_filename(Some("local.volna.Player.svg"));
         }
@@ -229,10 +319,14 @@ impl Deck {
     pub fn play(&self, on: bool) {
         let mut animation = self.animation.borrow_mut();
         if !on {
-            if let Some(tick) = animation.take() { tick.remove(); }
+            if let Some(tick) = animation.take() {
+                tick.remove();
+            }
             return;
         }
-        if animation.is_some() { return; }
+        if animation.is_some() {
+            return;
+        }
         let phase = self.phase.clone();
         let last = Cell::new(None);
         *animation = Some(self.area.add_tick_callback(move |area, clock| {

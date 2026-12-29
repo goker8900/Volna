@@ -1,5 +1,12 @@
 use super::*;
+type LyricTarget = std::rc::Rc<std::cell::RefCell<Option<(String, PathBuf)>>>;
 pub(super) struct Studio {
+    text_id: u64,
+    requested: bool,
+    target: LyricTarget,
+    shift: gtk::Scale,
+    timing: gtk::Box,
+    choose: gtk::Button,
     pub wave: gtk::Button,
     pub likes: gtk::Button,
     pub playlist: gtk::MenuButton,
@@ -53,11 +60,11 @@ impl Studio {
         h.set_hscrollbar_policy(gtk::PolicyType::Never);
         h.set_child(Some(&history));
         pages.add_titled(&h, Some("past"), "История");
-        let panel = gtk::Box::new(D, 20);
+        let panel = gtk::Box::new(D, 10);
         panel.set_valign(gtk::Align::Center);
         let words = [
             label("", "verse"),
-            label("Открой текст в формате LRC", "lyric"),
+            label("Включи трек", "lyric"),
             label("", "verse"),
         ];
         for l in &words {
@@ -69,7 +76,35 @@ impl Studio {
             l.set_xalign(0.5);
             panel.append(l);
         }
-        panel.append(&btn("Открыть LRC", tx, || Import));
+        let timing = gtk::Box::new(D, 2);
+        let shift = gtk::Scale::with_range(gtk::Orientation::Horizontal, -5., 5., 0.1);
+        shift.set_digits(1);
+        shift.set_value(0.);
+        shift.set_draw_value(true);
+        shift.add_mark(0., gtk::PositionType::Bottom, None);
+        let hint = label("Раньше  ←  Сдвиг текста (с)  →  Позже", "verse");
+        hint.set_xalign(0.5);
+        timing.append(&hint);
+        timing.append(&shift);
+        panel.append(&timing);
+        let choose = btn("Выбрать файл .lrc", tx, || Import);
+        panel.append(&choose);
+        let target = LyricTarget::default();
+        let dest = target.clone();
+        let sender = tx.clone();
+        let drop = gtk::DropTarget::new(gtk::gio::File::static_type(), gtk::gdk::DragAction::COPY);
+        drop.connect_drop(move |_, value, _, _| {
+            let Some((id, path)) = dest.borrow().clone() else {
+                return false;
+            };
+            let Ok(file) = value.get::<gtk::gio::File>() else {
+                return false;
+            };
+            let ok = save_lrc(&file, path);
+            let _ = sender.send(Imported(id, ok));
+            ok
+        });
+        panel.add_controller(drop);
         pages.add_titled(&panel, Some("lyrics"), "Текст");
         let settings = gtk::Box::new(D, 10);
         settings.set_width_request(288);
@@ -85,6 +120,12 @@ impl Studio {
             likes: likes.clone(),
             playlist: playlist.clone(),
             panel,
+            text_id: 0,
+            requested: false,
+            target,
+            shift,
+            timing,
+            choose,
             pages,
             history,
             words,
@@ -98,6 +139,19 @@ impl Studio {
             revision: 0,
         }
     }
+}
+fn read_lrc(path: PathBuf) -> Option<String> {
+    let meta = fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() >= 1_000_000 {
+        return None;
+    }
+    fs::read_to_string(path).ok()
+}
+fn save_lrc(file: &gtk::gio::File, path: PathBuf) -> bool {
+    file.path()
+        .and_then(read_lrc)
+        .filter(|s| parse(s).iter().any(|(_, line)| !line.is_empty()))
+        .is_some_and(|s| fs::write(path, s).is_ok())
 }
 fn parse(s: &str) -> Vec<(u64, String)> {
     let mut out = vec![];
@@ -214,31 +268,57 @@ impl App {
             .with_file_name(format!("{}-{}.lrc", self.profile, self.track))
     }
     pub(super) fn lyrics(&mut self) {
-        self.studio.lines =
-            if !self.track.is_empty() && self.track.bytes().all(|b| b.is_ascii_digit()) {
-                fs::read_to_string(self.lrc())
-                    .map(|s| parse(&s))
-                    .unwrap_or_default()
-            } else {
-                vec![]
-            };
-        for l in &self.studio.words {
-            l.set_text("");
+        let target = (!self.track.is_empty() && self.track.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| (self.track.clone(), self.lrc()));
+        let st = &mut self.studio;
+        st.text_id += 1;
+        st.requested = false;
+        st.lines = target
+            .as_ref()
+            .and_then(|(_, path)| read_lrc(path.clone()))
+            .map(|s| parse(&s))
+            .unwrap_or_default();
+        let loaded = !st.lines.is_empty();
+        st.timing.set_visible(loaded);
+        st.shift.set_value(0.);
+        st.choose.set_sensitive(target.is_some());
+        st.choose.set_label(if loaded {
+            "Заменить файл .lrc"
+        } else {
+            "Выбрать файл .lrc"
+        });
+        let hints = if loaded {
+            ["", "", ""]
+        } else if target.is_some() {
+            [
+                "Строки будут подсвечиваться в такт музыке. Файл сохранится для этого трека.",
+                "Перетащи сюда файл .lrc или выбери его ниже",
+                "Пример строки с меткой времени\n[00:12.50] Первая строка",
+            ]
+        } else {
+            [
+                "",
+                "Включи трек",
+                "Volna сама найдёт текст с метками времени в Яндекс Музыке.",
+            ]
+        };
+        for (l, text) in st.words.iter().zip(hints) {
+            l.set_text(text);
         }
-        self.studio.words[1].set_text("Открой текст в формате LRC");
+        *st.target.borrow_mut() = target;
     }
     pub(super) fn import(&self) {
-        if self.track.is_empty() {
-            self.status.set_text("Сначала включи трек");
+        let Some((id, path)) = self.studio.target.borrow().clone() else {
             return;
-        }
-        let path = self.lrc();
+        };
         let tx = self.tx.clone();
-        let id = self.track.clone();
+
         let filter = gtk::FileFilter::new();
         filter.add_suffix("lrc");
+        filter.set_name(Some("Текст с метками времени (*.lrc)"));
         let dialog = gtk::FileDialog::builder()
-            .title("Текст с временными метками")
+            .title(&format!("Текст для «{}»", self.title.text()))
+            .accept_label("Добавить текст")
             .default_filter(&filter)
             .build();
         dialog.open(
@@ -250,22 +330,61 @@ impl App {
             None::<&gtk::gio::Cancellable>,
             move |r| {
                 if let Ok(f) = r {
-                    let ok = f
-                        .path()
-                        .and_then(|p| fs::read_to_string(p).ok())
-                        .filter(|s| s.len() < 1000000 && !parse(s).is_empty())
-                        .is_some_and(|s| fs::write(path, s).is_ok());
+                    let ok = save_lrc(&f, path);
                     let _ = tx.send(Imported(id, ok));
                 }
             },
         );
     }
+    pub(super) fn show_text(&mut self, id: u64, result: R) {
+        let s = &mut self.studio;
+        if s.text_id != id || !s.lines.is_empty() {
+            return;
+        }
+        if let Ok(ref value) = result {
+            let lines = parse(value["lyrics"].as_str().unwrap_or(""));
+            if lines.iter().any(|(_, line)| !line.is_empty()) {
+                s.lines = lines;
+                s.timing.set_visible(true);
+                s.choose.set_label("Свой файл .lrc");
+                return;
+            }
+        }
+        s.words[0].set_text("Яндекс Музыка");
+        s.words[1].set_text(if result.is_err() {
+            "Не удалось загрузить текст"
+        } else {
+            "Нет текста с синхронизацией"
+        });
+        s.words[2].set_text("Можно перетащить сюда свой .lrc или выбрать файл ниже");
+    }
     pub(super) fn studio_tick(&mut self) {
         let s = &mut self.studio;
+        if !s.requested
+            && s.lines.is_empty()
+            && s.panel.is_mapped()
+            && s.target.borrow().is_some()
+            && !self.token.is_empty()
+        {
+            s.requested = true;
+            s.words[0].set_text("");
+            s.words[1].set_text("Ищу текст в Яндекс Музыке…");
+            s.words[2].set_text("");
+            let (tx, id, request) = (
+                self.tx.clone(),
+                s.text_id,
+                json!({"token":self.token,"lyrics":self.track}),
+            );
+            thread::spawn(move || {
+                let _ = tx.send(TimedText(id, stream_request(request)));
+            });
+        }
+        if !s.panel.is_mapped() && s.lines.is_empty() {
+            s.requested = false;
+        }
         if !s.lines.is_empty() && s.panel.is_mapped() {
-            let i = s
-                .lines
-                .partition_point(|(ms, _)| *ms <= (self.audio.number("time-pos") * 1000.) as u64);
+            let position = (self.audio.number("time-pos") - s.shift.value()) * 1000.;
+            let i = s.lines.partition_point(|(ms, _)| (*ms as f64) <= position);
             for (j, l) in s.words.iter().enumerate() {
                 let v = s
                     .lines

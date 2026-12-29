@@ -163,6 +163,7 @@ impl App {
         self.idx = None;
         self.rows.clear();
         self.likes_view = None;
+        self.search_rows=None;self.search_id+=1;self.browse_id+=1;self.query.set_text("");
         self.art.clear();
         self.cover.set(None);
         self.title.set_text("Выбери трек");

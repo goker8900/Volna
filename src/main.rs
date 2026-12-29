@@ -13,6 +13,7 @@ fn call(url: &str, method: &str, auth: &str) -> R {
     if auth.contains(['"', '\u{5c}', '\r', '\n']) {
         return Err("Проверь токен".into());
     }
+    let quick=url.contains("/search?");
     let mut c = crate::command("curl");
     c.args([
         "-q",
@@ -20,13 +21,13 @@ fn call(url: &str, method: &str, auth: &str) -> R {
         "--connect-timeout",
         "4",
         "--retry",
-        "3",
+        if quick {"0"}else{"3"},
         "--retry-delay",
         "1",
         "--retry-max-time",
         "22",
         "--max-time",
-        "18",
+        if quick {"7"}else{"18"},
         "-X",
         method,
         "-w",
@@ -76,46 +77,6 @@ impl Player {
     fn run(&mut self, _path: &str, v: V) -> R {
         let arg = v["arg"].as_str().unwrap_or("");
         match arg {
-            "search" | "catalog" => {
-                let t = &v["track"];
-                let q = format!(
-                    "{} {}",
-                    t[1].as_str().unwrap_or(""),
-                    t[0].as_str().unwrap_or("")
-                );
-
-                type SearchCache = std::collections::VecDeque<(String, std::time::Instant, Vec<V>)>;
-                static CACHE: std::sync::Mutex<SearchCache> =
-                    std::sync::Mutex::new(SearchCache::new());
-                let key = q.trim().to_lowercase();
-                let cached = CACHE.lock().ok().and_then(|c| {
-                    c.iter()
-                        .find(|(k, at, _)| *k == key && at.elapsed().as_secs() < 600)
-                        .map(|r| r.2.clone())
-                });
-                let rows = if let Some(hit) = cached {
-                    hit
-                } else {
-                    let o = crate::command("node")
-                        .arg("search.cjs")
-                        .arg(q.trim())
-                        .output()
-                        .map_err(|e| e.to_string())?;
-                    let rows: Vec<V> = serde_json::from_slice(&o.stdout)
-                        .map_err(|_| "Поиск Spotify временно недоступен")?;
-                    if !rows.is_empty() {
-                        if let Ok(mut cache) = CACHE.lock() {
-                            cache.push_front((key, std::time::Instant::now(), rows.clone()));
-                            cache.truncate(20);
-                        }
-                    }
-                    rows
-                };
-                if arg == "catalog" {
-                    return Ok(json!(rows));
-                }
-                return best(t, &rows);
-            }
             "sync" | "wave" => {
                 if let Some(t) = v["token"].as_str().filter(|s| !s.is_empty()) {
                     self.ya = t.trim().into()
@@ -204,60 +165,7 @@ fn norm(s: &V) -> String {
         .filter(|c| c.is_alphanumeric())
         .collect()
 }
-fn best(t: &V, rows: &[V]) -> R {
-    let mut hits = vec![];
-    for r in rows {
-        if norm(&r[0]) != norm(&t[0])
-            || !r[1]
-                .as_array()
-                .is_some_and(|a| a.iter().any(|x| latin(x) == latin(&t[1])))
-        {
-            continue;
-        }
-        let delta = match (r[3].as_u64(), t[3].as_u64()) {
-            (Some(a), Some(b)) => a.abs_diff(b),
-            _ => 0,
-        };
-        if delta <= 8500 {
-            hits.push((delta, r[2].clone()))
-        }
-    }
-    hits.into_iter()
-        .min_by_key(|x| x.0)
-        .map(|x| x.1)
-        .ok_or("Нет точного совпадения".into())
-}
-#[test]
-fn matching() {
-    let t = json!(["Полет", "Кино", 1, 90000]);
-    assert_eq!(
-        best(
-            &t,
-            &[
-                json!(["Полёт", ["Кино"], "ok", 91000]),
-                json!(["Полет", ["Другой"], "bad", 90000])
-            ]
-        )
-        .unwrap(),
-        "ok"
-    );
-    assert!(best(&t, &[json!(["Полет", ["Кино"], "bad", 130000])]).is_err())
-}
-fn latin(v: &V) -> String {
-    let mut s = String::new();
-    let letters = [
-        "a", "b", "v", "g", "d", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s",
-        "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu", "ya",
-    ];
-    for c in norm(v).chars() {
-        if ('а'..='я').contains(&c) {
-            s += letters[c as usize - 'а' as usize]
-        } else {
-            s.push(c)
-        }
-    }
-    s
-}
+mod search;
 mod ui;
 fn main() {
     #[cfg(windows)]

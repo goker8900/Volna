@@ -3,25 +3,34 @@ from net import ReadRetry
 import json,sys,re
 from yandex_music import Client
 
-def norm(s):
-    return ''.join(x for x in s.casefold().replace('ё','е') if x.isalnum())
-
 def track_cover(t):
     return (t.cover_uri or getattr(t, 'og_image', None)
             or next((a.cover_uri for a in (t.albums or []) if a.cover_uri), ''))
+
+def timed_text(client, track_id):
+    from yandex_music.exceptions import NotFoundError
+    try:
+        info = client.tracks_lyrics(str(track_id), format_='LRC', timeout=6)
+    except NotFoundError:
+        return {'lyrics': ''}
+    if not info or not info.download_url:
+        return {'lyrics': ''}
+    if not info.download_url.startswith('https://'):
+        raise ValueError()
+    import urllib.request
+    with urllib.request.urlopen(info.download_url, timeout=6) as response:
+        data = response.read(1_000_000)
+    if len(data) >= 1_000_000:
+        raise ValueError()
+    return {'lyrics': data.decode('utf-8-sig')}
 
 def resolve():
     arg=json.load(sys.stdin)
     c=Client(arg['token'],request=ReadRetry())
     if not arg['token']:raise ValueError()
+    if 'lyrics' in arg:return timed_text(c,arg['lyrics'])
     title,artist,track_id,duration=arg['track'][:4]
-    if arg['catalog']:
-        items=c.search(f'{artist} {title}',type_='track',timeout=10).tracks.results
-        matches=[t for t in items if norm(t.title)==norm(title) and any(norm(a.name)==norm(artist) for a in t.artists) and (not duration or abs(t.duration_ms-duration)<8500)]
-        if not matches:return {'error':'Нет точного совпадения'}
-        t=min(matches,key=lambda t:abs(t.duration_ms-(duration or 0)))
-        track_id,title,artist,cover=t.id,t.title,', '.join(a.name for a in t.artists),track_cover(t)
-    elif len(arg['track'])>=6:
+    if len(arg['track'])>=6:
         cover,artist=arg['track'][4:6]
         if not cover:
             try: cover=track_cover(c.tracks(str(track_id),timeout=4)[0])
@@ -39,5 +48,6 @@ def resolve():
         if not link.startswith('https://'):raise ValueError()
         data['url']=link
     return data
-try:print(json.dumps(resolve()))
-except Exception:print(json.dumps({'error':'Не удалось открыть трек. Проверь подключение и вход в Яндекс.'}))
+if __name__ == '__main__':
+    try:print(json.dumps(resolve()))
+    except Exception:print(json.dumps({'error':'Не удалось открыть трек. Проверь подключение и вход в Яндекс.'}))

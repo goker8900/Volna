@@ -3,9 +3,9 @@ import os, re, sys, hashlib, tempfile
 from pathlib import Path
 import requests
 
-def check(current):
-    root='https://github.com/goker8900/Volna-Downloads/releases/download/'
-    r=requests.get('https://api.github.com/repos/goker8900/Volna-Downloads/releases',timeout=10)
+def releases(repo):
+    root=f'https://github.com/goker8900/{repo}/releases/download/'
+    r=requests.get(f'https://api.github.com/repos/goker8900/{repo}/releases',timeout=10)
     r.raise_for_status()
     found=[]
     for release in r.json():
@@ -15,6 +15,18 @@ def check(current):
         for a in release['assets']:
             if a['browser_download_url']==root+tag+'/Volna.exe':
                 found.append((tuple(map(int,match[1].split('.'))),tag,a))
+    return found
+
+def check(current):
+    found=[]
+    unavailable=False
+    for repo in ('Volna','Volna-Downloads'):
+        try:
+            found.extend(releases(repo))
+        except (requests.RequestException, ValueError, KeyError, TypeError):
+            unavailable=True
+    if unavailable and not any(row[0]>tuple(map(int,current.split('.'))) for row in found):
+        return 'Не удалось проверить все источники обновлений'
     if not found:return 'Стабильных выпусков пока нет'
     version,tag,a=max(found,key=lambda row:row[0])
     if version<=tuple(map(int,current.split('.'))):return 'Установлена последняя версия'

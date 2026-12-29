@@ -59,7 +59,7 @@ window .root .song.current {background:rgba(211,199,255,.16);}
 window .root .muted, window .root .sub,window .root .duration,window .root .time {color:#dcdbed;}
 window .root .count {background:rgba(255,255,255,.12);color:white;}
 window .root box.bottom {border:0;padding:0;}
-window.volna {background:rgba(9,10,21,.78);backdrop-filter:blur(24px);}
+window.volna {background:rgba(9,10,21,.78);}
 window.volna .root {background:transparent;}
 window.volna .root .controls button {background:none;box-shadow:none;}
 window.volna .root .controls button:hover {background:rgba(255,255,255,.10);}
