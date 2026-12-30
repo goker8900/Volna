@@ -15,6 +15,8 @@ use std::{
 };
 #[path = "deck.rs"]
 mod deck;
+#[path = "catalog.rs"]
+mod catalog;
 #[path = "extras.rs"]
 mod extras;
 #[path = "fade.rs"]
@@ -28,6 +30,7 @@ mod queue;
 mod studio;
 type Tx = Sender<Event>;
 enum Event {
+    Category(usize), SearchBack,
     Query(String,bool), SearchResult(u64,Result<Vec<V>,String>),
     OptionSet(&'static str, bool),
     TimedText(u64,R),
@@ -348,6 +351,7 @@ struct App {
     browse_id: u64,
     search_rows: Option<Vec<V>>,
     search_id:u64,
+    catalog: catalog::Catalog,
     query: gtk::Entry,
     rows: Vec<V>,
     idx: Option<usize>,
@@ -804,22 +808,26 @@ impl App {
             if self.search_rows.take().is_some(){self.search_id+=1;self.render_list();}
         }
         match e {
+            Category(i) => {
+                let q=self.query.text().trim().to_owned();
+                if !q.is_empty(){
+                    self.catalog.category=i;
+                    self.lookup(q,None);
+                }
+            }
+            SearchBack => self.lookup(self.query.text().trim().to_owned(),None),
             Query(q,force)=>{
-                self.search_id+=1;
-                let id=self.search_id;
+                if q!=self.query.text().trim(){return}
                 if q.is_empty()||(!force&&q.chars().count()<2){
+                    self.search_id+=1;
+                    if q.is_empty(){self.catalog.category=0;}
                     if self.search_rows.take().is_some(){self.render_list();if let Some(i)=self.idx{self.focus_song(i);}}
                     return
                 }
-                if q!=self.query.text().trim(){return}
-                self.search_rows=Some(Vec::new());
-                self.studio.pages.set_visible_child_name("list");self.render_list();
-                self.heading.set_text("Ищу в Яндексе…");
-                let (tx,token,profile)=(self.tx.clone(),self.token.clone(),self.profile.clone());
-                thread::spawn(move||{let _=tx.send(SearchResult(id,crate::search::find(&token,&profile,&q)));});
+                self.lookup(q,None);
             }
             SearchResult(id,r)=>{
-                if self.search_rows.is_none()||self.search_id!=id{return}
+                if self.search_rows.is_none()||self.search_id!=id||self.catalog.query!=self.query.text().trim(){return}
                 match r{
                     Ok(rows) if rows.is_empty()=>self.heading.set_text("Ничего не найдено"),
                     Ok(rows)=>{self.search_rows=Some(rows);self.render_list();}
@@ -1083,6 +1091,15 @@ impl App {
             Play(i, m) => {
                 if let Some(view)=self.search_rows.as_ref().or(self.likes_view.as_ref()){
                     if i>=view.len(){return;}
+                    if self.search_rows.is_some(){
+                        if self.catalog.query!=self.query.text().trim(){return}
+                        if self.catalog.cards(){
+                            let item=&view[i];
+                            self.lookup(self.catalog.query.clone(),Some((strv(&item[0]).into(),strv(&item[2]).into())));
+                            return
+                        }
+                        self.catalog.queue_name=self.catalog.heading().to_owned();
+                    }
                     self.reset_queue();
                     self.generation+=1;
                     self.preview=false;
@@ -1345,7 +1362,7 @@ pub fn launch() {
         top.append(&logo);
         let query = gtk::Entry::new();
         query.set_hexpand(true);
-        query.set_placeholder_text(Some("Трек или исполнитель в Яндекс Музыке"));
+        query.set_placeholder_text(Some("Треки, исполнители, альбомы и плейлисты"));
         query.set_max_length(160);
         query.set_icon_from_icon_name(gtk::EntryIconPosition::Primary,Some("system-search-symbolic"));
         query.set_margin_start(18);top.append(&query);
@@ -1445,7 +1462,7 @@ pub fn launch() {
         });
         bottom.append(&volume);
         let right=gtk::Box::new(D,12);right.add_css_class("queue");body.append(&right);
-        let head=gtk::Box::new(H,10);let heading=label("Очередь","heading");head.append(&heading);
+        let head=gtk::Box::new(H,10);let heading=label("Очередь","heading");heading.set_max_width_chars(24);head.append(&heading);
         let count=label("0","count");count.set_valign(gtk::Align::Center);head.append(&count);right.append(&head);
         let tools = gtk::Box::new(H, 10);
         right.append(&tools);
@@ -1516,6 +1533,7 @@ pub fn launch() {
         });
         w.add_controller(keys);
         toggle.set_tooltip_text(Some("Пробел — пауза · Ctrl + ← / → — сменить трек"));
+        let catalog=catalog::Catalog::new(&tx,&head,&right);
         let studio=studio::Studio::new(&wave,&favorites,&links,&right,&scroll,&top,&tx);
  let mini=gtk::ToggleButton::new();mini.set_icon_name("view-restore-symbolic");top.append(&mini);
         let card=gtk::Box::new(D,0);
@@ -1663,7 +1681,7 @@ pub fn launch() {
             mode: "sync",
             preview: false,
             likes_view: None,
-            browse_id: 0,search_rows:None,search_id:0,query,
+            browse_id: 0,search_rows:None,search_id:0,catalog,query,
             rows: vec![],
             idx: None,
             generation: 0,
@@ -1870,6 +1888,7 @@ fn live_catalog_metadata(){
     let token=wallet();
     assert!(!token.is_empty());
     let rows=crate::search::find(&token,"test","Кино").unwrap();
+    for kind in ["albums","artists","playlists"] {let cards=crate::search::browse(&token,"test",kind,"Кино").unwrap();assert!(!cards.is_empty(),"{kind}");let tracks=crate::search::browse(&token,"test",kind.trim_end_matches('s'),cards[0][2].as_str().unwrap()).unwrap();assert!(!tracks.is_empty(),"{kind}");}
     assert!(!rows.is_empty());
     assert!(rows.iter().all(|t|t[2].as_str().is_some()&&t[5].as_str().is_some()));
 }

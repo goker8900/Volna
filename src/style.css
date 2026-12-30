@@ -112,3 +112,4 @@ window.volna .nowplaying .controls {margin:6px 0 2px;}
 window.volna .nowplaying .controls button.play {background:white;min-width:48px;min-height:48px;}
 window.volna .nowplaying .controls button.play:hover {background:#1ed760;}
 window.volna scrollbar slider {min-width:6px;min-height:6px;margin:0;border:0;}
+window.volna .root .catalog button {padding:5px 8px;min-height:22px;font-size:13px;border-radius:11px;}

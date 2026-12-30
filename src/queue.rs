@@ -303,6 +303,9 @@ impl App {
         }
     }
     pub(super) fn render_list(&mut self) {
+        self.catalog.render(self.search_rows.is_some());
+        self.studio.nav.set_visible(self.search_rows.is_none());
+        self.list.set_single_click_activate(self.search_rows.is_some() && self.catalog.cards());
         let browsing = self.search_rows.is_some() || self.likes_view.is_some();
         let rows = self.search_rows.as_ref().or(self.likes_view.as_ref()).unwrap_or(&self.rows);
         let wave = !browsing && self.mode == "wave";
@@ -322,7 +325,8 @@ impl App {
             }
         }
         self.heading.set_text(match self.mode {
-            _ if self.search_rows.is_some() => "Яндекс Музыка",
+            _ if self.search_rows.is_some() => self.catalog.heading(),
+            "catalog" if !browsing => &self.catalog.queue_name,
             "recent" if !browsing => "Из истории",
             _ if browsing => "Мне нравится",
             "wave" => "Моя волна",
@@ -336,6 +340,9 @@ impl App {
             let mut s = self.thumbs.shared.borrow_mut();
             s.current = current;
             s.tracks = rows.iter().map(Track::new).collect();
+            if self.search_rows.is_some() && self.catalog.cards(){
+                for row in &mut s.tracks {row.duration="›".into();}
+            }
         }
         self.thumbs
             .store
